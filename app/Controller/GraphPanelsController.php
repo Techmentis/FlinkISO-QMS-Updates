@@ -7,7 +7,25 @@ App::uses('File', 'Utility');
 class GraphPanelsController extends AppController {
 
     public function graphs(){
-        $conditions = $this->_check_request();
+        // Graph definitions do not have the ownership and branch columns used by _check_request().
+        $named = $this->request->params['named'];
+        $conditions = array();
+        $published = isset($named['published']) ? (string)$named['published'] : '1';
+        if ($published === '0') {
+            $conditions[] = array('OR' => array('GraphPanel.publish' => 0, 'GraphPanel.publish IS NULL'));
+        } elseif ($published !== '') {
+            $conditions['GraphPanel.publish'] = 1;
+        }
+        if (!$this->Session->read('User.is_view_all')) {
+            $conditions['GraphPanel.created_by'] = $this->Session->read('User.id');
+        }
+        if ($this->GraphPanel->hasField('soft_delete')) {
+            $conditions['GraphPanel.soft_delete'] = isset($named['soft_delete']) && (string)$named['soft_delete'] === '1' ? 1 : 0;
+        }
+        if (method_exists($this, '_index_search_conditions')) {
+            $search = $this->_index_search_conditions('GraphPanel');
+            $conditions = array_merge($conditions, $search['conditions']);
+        }
         $this->paginate = array('order' => array('GraphPanel.position' => 'ASC'), 'conditions' => array($conditions));
         $this->GraphPanel->recursive = 0;
         $this->set('graphPanels', $this->paginate());
