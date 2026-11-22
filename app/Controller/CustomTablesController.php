@@ -194,7 +194,7 @@ class CustomTablesController extends AppController {
      * @return void
      */
     public function index() {
-        if($this->request->params['named']['qc_document_id']){
+        if(!empty($this->request->params['named']['qc_document_id'])){
             $accessConditions = array('CustomTable.qc_document_id'=>$this->request->params['named']['qc_document_id']);
         }else{
             $accessConditions = array();
@@ -211,13 +211,9 @@ class CustomTablesController extends AppController {
         }
 
         $conditions = $this->_check_request();
-        // $accessConditions = array('CustomTable.table_type'=>0);
-        if(isset($this->request->params['named']['table_type']) && $this->request->params['named']['table_type'] == 1)$accessConditions[] = array('QcDocument.parent_document_id'=>-1);
-        else if(isset($this->request->params['named']['table_type']) && $this->request->params['named']['table_type'] == 2)$accessConditions[] = array('CustomTable.table_type'=>2);
-        else if(isset($this->request->params['named']['table_type']) && $this->request->params['named']['table_type'] == 3)$accessConditions[] = array('CustomTable.table_type'=>3);
-        else if(isset($this->request->params['named']['table_type']) && $this->request->params['named']['table_type'] == 5)$accessConditions[] = array('CustomTable.name LIKE '=>'%chd');
-        else {$accessConditions[] = array('CustomTable.table_type'=>array(0,1));$this->request->params['named']['table_type'] = 4;}
-        
+        $tableType = (int)($this->request->params['named']['table_type'] ?? 4);
+        $showChildRows = !in_array($tableType, array(2, 3, 5), true);
+
         $this->CustomTable->virtualFields = array(
             'linked' => 'select count(*) from `custom_tables` where `custom_tables`.`custom_table_id` LIKE CustomTable.id ',
             'childDoc' => 'select count(*) from `qc_documents` where QcDocument.parent_document_id LIKE `qc_documents`.id ',
@@ -246,22 +242,92 @@ class CustomTablesController extends AppController {
             $accessConditions[] = array();
         }
 
-        if($this->request->params['named']['standard_id']){
+        if(!empty($this->request->params['named']['standard_id'])){
             $accessConditions[] = array(
                 'QcDocument.standard_id'=>$this->request->params['named']['standard_id']
             );
         }
-        
+
+        $indexConditions = array($accessConditions, $conditions, $tablesearch);
+        $showChildRows = $showChildRows && !$tablesearch && empty($this->request->params['named']['qc_document_id']);
+        if($tableType === 1){
+            $indexConditions[] = array('QcDocument.parent_document_id' => -1);
+        }elseif(in_array($tableType, array(2, 3), true)){
+            $indexConditions[] = array('CustomTable.table_type' => $tableType);
+        }elseif($tableType === 5){
+            $indexConditions[] = array(
+                'CustomTable.table_type !=' => 2,
+                'OR' => array('TRIM(CustomTable.custom_table_id)' => '', 'CustomTable.custom_table_id' => null),
+                'QcDocument.parent_document_id NOT IN' => array('', '-1')
+            );
+        }else{
+            $this->request->params['named']['table_type'] = 4;
+            $indexConditions[] = array('CustomTable.table_type' => $showChildRows ? array(0, 1) : array(0, 1, 2));
+        }
+        if($showChildRows){
+            $indexConditions[] = array('OR' => array(
+                'TRIM(CustomTable.custom_table_id)' => '',
+                'CustomTable.custom_table_id' => null
+            ));
+            $indexConditions[] = array('OR' => array(
+                'QcDocument.parent_document_id' => array('', '-1'),
+                'QcDocument.parent_document_id IS NULL'
+            ));
+        }
         $this->paginate = array(
-            'order' => array('CustomTable.name' => 'ASC'), 
-            'conditions' => array(
-                $accessConditions,
-                $conditions,
-                $tablesearch,            
-                'OR' => array('ltrim(rtrim(CustomTable.custom_table_id))' => "", 'CustomTable.custom_table_id' => null, 'CustomTable.linked >' => 0)));
+            'order' => array('CustomTable.name' => 'ASC'),
+            'conditions' => $indexConditions
+        );
         $this->CustomTable->recursive = 0;
-        $customTables = $this->paginate();    
-        
+        $customTables = $this->paginate();
+        if($showChildRows && $customTables){
+            $parentIds = Hash::extract($customTables, '{n}.CustomTable.id');
+            $documentIds = array_values(array_filter(Hash::extract($customTables, '{n}.QcDocument.id')));
+            $childConditions = array(array(
+                'CustomTable.table_type' => 2,
+                'CustomTable.custom_table_id' => $parentIds
+            ));
+            if($documentIds){
+                $childConditions[] = array(
+                    'CustomTable.table_type !=' => 2,
+                    'OR' => array('TRIM(CustomTable.custom_table_id)' => '', 'CustomTable.custom_table_id' => null),
+                    'QcDocument.parent_document_id' => $documentIds
+                );
+            }
+            $children = $this->CustomTable->find('all', array(
+                'recursive' => 0,
+                'conditions' => array($accessConditions, $conditions, array('OR' => $childConditions)),
+                'order' => array('CustomTable.name' => 'ASC')
+            ));
+            $childTables = array();
+            $childDocuments = array();
+            foreach($children as $child){
+                $child['isChildRow'] = true;
+                if((int)$child['CustomTable']['table_type'] === 2){
+                    $childTables[$child['CustomTable']['custom_table_id']][] = $child;
+                }else{
+                    $childDocuments[$child['QcDocument']['parent_document_id']][] = $child;
+                }
+            }
+            $rows = array();
+            $shown = array();
+            $pageIds = array_fill_keys($parentIds, true);
+            foreach($customTables as $parent){
+                $rows[] = $parent;
+                $children = array_merge(
+                    $childTables[$parent['CustomTable']['id']] ?? array(),
+                    $childDocuments[$parent['QcDocument']['id'] ?? ''] ?? array()
+                );
+                foreach($children as $child){
+                    $id = $child['CustomTable']['id'];
+                    if(isset($shown[$id]) || isset($pageIds[$id])) continue;
+                    $rows[] = $child;
+                    $shown[$id] = true;
+                }
+            }
+            $customTables = $rows;
+        }
+
         $this->set('customTables', $customTables);
         $schedules = $this->CustomTable->QcDocument->Schedule->find('list');
         $customArray = $this->CustomTable->customArray;
@@ -269,6 +335,7 @@ class CustomTablesController extends AppController {
         $this->_get_count();
         $standards = $this->CustomTable->QcDocument->Standard->find('list', array('recursive' => -1, 'conditions' => array('Standard.publish'=>1)));
         $this->set('standards',$standards);
+        $cTableCount = array();
         // table count
         foreach($standards as $standard_id => $standard_name){
             $cTableCount[$standard_id] = $this->CustomTable->find('count',array('conditions'=>array('QcDocument.standard_id'=>$standard_id)));

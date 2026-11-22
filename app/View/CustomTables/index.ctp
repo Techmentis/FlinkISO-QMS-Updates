@@ -24,6 +24,20 @@ $formSearchUrl = Router::url($formSearchRoute, true);
 				.box-title{
 					font-size: 14px !important;
 				}
+				#customTablesTable th:nth-child(-n+3),
+				#customTablesTable td:nth-child(-n+3),
+				#searchResults .custom-table-empty{
+					text-align: left;
+				}
+				.custom-table-name{
+					display: flex;
+					align-items: baseline;
+				}
+				.custom-table-child-arrow{
+					transform: rotate(90deg);
+					color: #757575;
+					margin: 0 6px 0 10px;
+				}
 				.custom-table-toolbar{
 					margin-bottom: 15px;
 				}
@@ -85,7 +99,7 @@ $formSearchUrl = Router::url($formSearchRoute, true);
 			$tblcount = 0; ?>
 			<div class="row">
 				<div class="col-md-12">
-					<h4><?php echo h(__('HTML Forms Shared With You')); ?></h4>					
+					<h4><?php echo h(__('HTML Forms Shared With You')); ?></h4>
 					<table cellpadding="0" cellspacing="0" class="table table-striped table-hover index" id="customTablesTable">					
 						<thead>
 							<tr>
@@ -100,7 +114,24 @@ $formSearchUrl = Router::url($formSearchRoute, true);
 						<tbody>
 						<?php foreach ($customTables as $customTable): ?>							
 							<tr>
-								<td><?php echo h($customTable['CustomTable']['name']); ?><?php if (isset($customTable['QcDocument']['schedule_id'], $schedules[$customTable['QcDocument']['schedule_id']])): ?><br><small><?php echo h($schedules[$customTable['QcDocument']['schedule_id']]); ?></small><?php endif; ?></td>
+								<td>
+									<?php
+									$isChildRow = !empty($customTable['isChildRow'])
+										|| (int)$customTable['CustomTable']['table_type'] === 2
+										|| (!empty($customTable['QcDocument']['parent_document_id']) && $customTable['QcDocument']['parent_document_id'] != -1);
+									?>
+									<div class="custom-table-name">
+										<?php if ($isChildRow): ?>
+											<i class="fa fa-level-up custom-table-child-arrow" aria-hidden="true"></i>
+										<?php endif; ?>
+										<div>
+											<?php echo h($customTable['CustomTable']['name']); ?>
+											<?php if (isset($customTable['QcDocument']['schedule_id'], $schedules[$customTable['QcDocument']['schedule_id']])): ?>
+												<br><small><?php echo h($schedules[$customTable['QcDocument']['schedule_id']]); ?></small>
+											<?php endif; ?>
+										</div>
+									</div>
+								</td>
 								<td><?php echo $customTable['CustomTable']['table_name'];?></td>
 								<td><?php echo $customTable['QcDocument']['document_number'];?> - <?php echo $customTable['QcDocument']['name'];?></td>
 								<!-- <td><?php echo $customTable['CustomTable']['table_version'];?></td> -->
@@ -108,7 +139,7 @@ $formSearchUrl = Router::url($formSearchRoute, true);
 								<td style="text-align:right">
 									<div class="btn-group btn-no-border">
 										<?php
-										if($customTable['CustomTable']['publish'] == 1 && $customTable['CustomTable']['table_locked'] == 0 && $customTable['QcDocument']['parent_document_id'] == -1){
+										if((int)$customTable['CustomTable']['table_type'] !== 2 && $customTable['CustomTable']['publish'] == 1 && $customTable['CustomTable']['table_locked'] == 0 && $customTable['QcDocument']['parent_document_id'] == -1){
 											echo $this->Html->link('<i class="fa fa-plus-square-o fa-lg text-default"></i>',array('controller'=>$customTable['CustomTable']['table_name'], 'action'=>'add', 'custom_table_id'=>$customTable['CustomTable']['id'],'qc_document_id'=>$customTable['CustomTable']['qc_document_id']),array('class'=>'tooltip1 btn btn-sm btn-default', 'escape'=>false, 'data-toggle'=>'tooltip', 'data-trigger'=>'hover', 'data-placement'=>'left', 'title'=> __('Goto Add page')));
 										}
 										if($this->request->params['named']['table_type'] == 3){
@@ -127,7 +158,7 @@ $formSearchUrl = Router::url($formSearchRoute, true);
 
 										
 										<?php 
-											if($this->Session->read('User.is_super_user'))echo $this->Html->link('<i class="fa fa-refresh fa-lg text-default"></i>',array('action'=>'unlock' ,'next_action'=>'recreate', $customTable['CustomTable']['id'],'timestamp'=>date('ymdhis')),array('class'=>'tooltip1 btn btn-sm btn-default', 'escape'=>false, 'data-toggle'=>'tooltip', 'data-trigger'=>'hover', 'data-placement'=>'left', 'title'=> __('View/ Recreate')));?>
+											if($this->Session->read('User.is_super_user'))echo $this->Html->link('<i class="fa fa-refresh fa-lg text-default"></i>',array('action'=>'unlock', 'next_action'=>(int)$customTable['CustomTable']['table_type'] === 2 ? 'recreate_child' : 'recreate', $customTable['CustomTable']['id'],'timestamp'=>date('ymdhis')),array('class'=>'tooltip1 btn btn-sm btn-default', 'escape'=>false, 'data-toggle'=>'tooltip', 'data-trigger'=>'hover', 'data-placement'=>'left', 'title'=> __('View/ Recreate')));?>
 										
 										<?php 
 											if($this->Session->read('User.is_super_user'))echo $this->Html->link('<i class="fa fa-file-pdf-o fa-lg text-default"></i>',array('controller'=>'pdf_templates', 'action'=>'add' ,$customTable['CustomTable']['id'],'timestamp'=>date('ymdhis')),array('class'=>'tooltip1 btn btn-sm btn-default', 'escape'=>false, 'data-toggle'=>'tooltip', 'data-trigger'=>'hover', 'data-placement'=>'left', 'title'=> __('Create PDF Template')));?>
@@ -171,7 +202,7 @@ $formSearchUrl = Router::url($formSearchRoute, true);
 <script>$.ajaxSetup({beforeSend:function(){$("#busy-indicator").show();},complete:function(){$("#busy-indicator").hide();}});</script>
 <script type="text/javascript">	$().ready(function(){$(".tooltip1").tooltip();});</script>
 <?php }else{ ?>	
-	<p><?php echo h(__('Forms are not added for this section.')); ?></p>
+	<p class="custom-table-empty"><?php echo h(__('Forms are not added for this section.')); ?></p>
 <?php } ?>
 </div>
 <script>
