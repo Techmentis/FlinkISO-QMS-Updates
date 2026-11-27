@@ -22,11 +22,6 @@
                     </div>
                 </div>
             </div>
-            <script>
-                $().ready(function(){
-                    $('[id*="submit_id"]').hide();
-                })
-            </script>
         <?php }else{ ?>
             <?php
             if($this->action == 'view'){

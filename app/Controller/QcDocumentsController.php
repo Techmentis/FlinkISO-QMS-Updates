@@ -278,8 +278,12 @@ class QcDocumentsController extends AppController {
         $options = array('conditions' => array('QcDocument.' . $this->QcDocument->primaryKey => $id));        
         $qcDocument = $this->QcDocument->find('first', $options);
 
+        $dashboardApprovalView = $this->request->is('post')
+            && !empty($this->request->data['Access']['dashboard_approval_view'])
+            && !empty($this->request->params['named']['approval_id'])
+            && empty($this->request->data['Approval']) && empty($this->request->data['ApprovalComment']);
         if($this->request->data['Access']['allow_access_user'] == $this->Session->read('User.id')){
-            if($this->request->data['Access']['approval_mode'] == 0 && $qcDocument['QcDocument']['prepared_by'] == $this->Session->read('User.employee_id')){
+            if(!$dashboardApprovalView && $this->request->data['Access']['approval_mode'] == 0 && $qcDocument['QcDocument']['prepared_by'] == $this->Session->read('User.employee_id')){
                 $this->redirect(array('action' => 'edit', $id, 
                     'approval_id'=> trim($this->request->params['named']['approval_id']),
                     'approval_step_id'=> trim($this->request->params['named']['approval_step_id']),
@@ -293,8 +297,8 @@ class QcDocumentsController extends AppController {
         }else{
             $this->_check_access();
         }
-        
-        if ($this->request->is('post') || $this->request->is('put')) {
+
+        if (!$dashboardApprovalView && ($this->request->is('post') || $this->request->is('put'))) {
             $this->Session->setFlash(__('Approval Saved'));
             if ($this->request->data['Approval']['user_id']) $this->_save_approvals();
             if ($this->request->data['ApprovalComment']['user_id']) $this->_save_approval_comments();
@@ -1405,6 +1409,11 @@ class QcDocumentsController extends AppController {
         }
     }
 
+    private function _revision_document_filename($document) {
+        $name = $document['document_number'] . '-' . $document['title'] . '-' . $document['revision_number'];
+        return $this->_clean_table_names($name) . '.' . $document['file_type'];
+    }
+
     public function update_revision($id = null){
         if ($this->request->is('post') || $this->request->is('put')) {
             // first check if revision number already exists
@@ -1422,7 +1431,17 @@ class QcDocumentsController extends AppController {
                 $this->Session->setFlash(__('Either revision number already exists, OR current revision number is less then existing revision numbers.'));
                 $this->redirect(array('action' => 'update_revision',$this->request->data['QcDocument']['id'],'timestamp'=>date('Ymdhis')));
             }
-            $qcDocument = $this->QcDocument->find('first',array('conditions'=>array('QcDocument.id'=>$this->request->data['QcDocument']['id']),'recursive'=>-1));
+            $qcDocument = $this->QcDocument->find('first', array('recursive' => -1, 'conditions' => array(
+                'QcDocument.id' => $this->request->data['QcDocument']['id'],
+                'QcDocument.company_id' => $this->Session->read('User.company_id')
+            )));
+            if (!$qcDocument) throw new NotFoundException(__('Invalid document'));
+            $currentDocument = $qcDocument['QcDocument'];
+            $currentFile = Configure::read('path') . DS . $currentDocument['id'] . DS . $this->_revision_document_filename($currentDocument);
+            if (!is_file($currentFile) || !is_readable($currentFile)) {
+                $this->Session->setFlash(__('The current document file could not be found.'));
+                return $this->redirect(array('action' => 'update_revision', $currentDocument['id']));
+            }
             $archiveQcDocument = $qcDocument;
             unset($archiveQcDocument['QcDocument']['id']);
             unset($archiveQcDocument['QcDocument']['sr_no']);
@@ -1454,7 +1473,7 @@ class QcDocumentsController extends AppController {
             $archiveFolder = Configure::read('files') . DS . 'archive' . DS . $this->request->data['QcDocument']['id'] . DS .$archiveQcDocument['QcDocument']['revision_number'] . DS . $this->request->data['QcDocument']['cr_id'] ;
             $createFolder = New Folder();
             $createFolder->create($archiveFolder, 0777);
-            $from = $this->request->data['QcDocument']['replace_file'];
+            $from = $currentFile;
             if(file_exists($from)){
                 // echo "yes";
             }else{
@@ -1510,6 +1529,21 @@ class QcDocumentsController extends AppController {
                 $this->redirect(array('action' => 'update_revision',$this->request->data['QcDocument']['id'],'timestamp'=>date('Ymdhis')));
             }
         }else{
+            $qcDocument = $this->QcDocument->find('first', array('conditions' => array(
+                'QcDocument.id' => $id, 'QcDocument.company_id' => $this->Session->read('User.company_id')
+            )));
+            if (!$qcDocument) throw new NotFoundException(__('Invalid document'));
+            if ($qcDocument['QcDocument']['archived']) {
+                $this->Session->setFlash(__('Document is already archived.'));
+                return $this->redirect(array('action' => 'view', $qcDocument['QcDocument']['parent_id'], 'timestamp' => date('Ymdhis')));
+            }
+            $this->set(array(
+                'document' => $qcDocument,
+                'qcDocument' => $qcDocument,
+                'currentDocumentFile' => $this->_revision_document_filename($qcDocument['QcDocument']),
+                'prompt' => true
+            ));
+
             // get CR table
             $this->loadModel('Company');
             $company = $this->Company->find('first',array('conditions'=>array('Company.id'=>$this->Session->read('User.company_id')),'fields'=>array('Company.id','Company.change_management_table','Company.change_management_table_fields')));
@@ -1545,13 +1579,6 @@ class QcDocumentsController extends AppController {
                     $this->set('belogsTos',$customTable['CustomTable']['belongs_to']);
                     $this->set('prompt',false);
                     /// also load existing document
-                    $qcDocument = $this->QcDocument->find('first',array('conditions'=>array('QcDocument.id'=>$id)));
-                    $this->set('document',$qcDocument);
-                    $this->set('qcDocument',$qcDocument);                    
-                    if($qcDocument['QcDocument']['archived'] == true){
-                        $this->Session->setFlash(__('Document is already archived.'));
-                        $this->redirect(array('action' => 'view', $qcDocument['QcDocument']['parent_id'], 'timestamp'=>date('ymdhis')));
-                    }                    
                     // find changed document
                     $additionalFiles = json_decode($records[0][$model]['additional_files'],true);                    
                     $this->loadModel('File');

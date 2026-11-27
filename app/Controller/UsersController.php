@@ -1068,8 +1068,6 @@ class UsersController extends AppController {
         if(is_array($approvalusers))$approvals = $approvalusers;
         else if(is_array($approvalemployees))$approvals = $approvalemployees;
 
-        $approvals = $this->_dashboard_approval_details($approvals);
-        $this->set('approvals', $approvals);
         $this->loadModel('ApprovalComment');
         
 
@@ -1088,7 +1086,10 @@ class UsersController extends AppController {
             'order' => array('ApprovalComment.sr_no' => 'DESC'),
         ));
        
-        $this->set('approvalComments', $approvalComments);
+        $approvalSteps = $this->_dashboard_approval_steps(array_merge((array)($approvals ?? array()), (array)$approvalComments));
+        $approvals = $this->_dashboard_approval_details($this->_dashboard_approval_routes((array)($approvals ?? array()), $approvalSteps), $approvalSteps);
+        $approvalComments = $this->_dashboard_approval_routes((array)$approvalComments, $approvalSteps);
+        $this->set(compact('approvals', 'approvalComments'));
         $this->_get_user_list();        
         
         $this->set('customTrigers',$this->_check_triggers());
@@ -1106,7 +1107,38 @@ class UsersController extends AppController {
 
     }
 
-    protected function _dashboard_approval_details($approvals = array()) {
+    protected function _dashboard_approval_steps($rows) {
+        $ids = array();
+        foreach ($rows as $row) {
+            if (!empty($row['Approval']['approval_step_id'])) $ids[] = $row['Approval']['approval_step_id'];
+        }
+        if (!$ids) return array();
+
+        $this->loadModel('ApprovalStep');
+        $steps = $this->ApprovalStep->find('all', array(
+            'recursive' => -1,
+            'fields' => array('ApprovalStep.id', 'ApprovalStep.title', 'ApprovalStep.approval_mode',
+                'ApprovalStep.approval_process_id', 'ApprovalStep.process_step'),
+            'conditions' => array('ApprovalStep.id' => array_values(array_unique($ids)),
+                'ApprovalStep.company_id' => $this->Session->read('User.company_id')),
+        ));
+        return array_column(array_column($steps, 'ApprovalStep'), null, 'id');
+    }
+
+    protected function _dashboard_approval_routes($rows, $steps) {
+        foreach ($rows as &$row) {
+            $approval = $row['Approval'];
+            $step = $steps[$approval['approval_step_id'] ?? ''] ?? array();
+            $row['Approval']['step_title'] = $step['title'] ?? '';
+            // A step changed to View Only also limits assignments already issued.
+            $canEdit = (int)($approval['approval_mode'] ?? 0) === 1 && (int)($step['approval_mode'] ?? 1) === 1;
+            $row['Approval']['dashboard_action'] = $canEdit ? 'edit' : 'view';
+        }
+        unset($row);
+        return $rows;
+    }
+
+    protected function _dashboard_approval_details($approvals, $steps) {
         if(empty($approvals) || !is_array($approvals)) return array();
 
         $tableNames = array();
@@ -1126,11 +1158,11 @@ class UsersController extends AppController {
             }
         }
 
-        $this->loadModel('ApprovalStep');
         $previousStepCache = array();
         foreach($approvals as &$approval){
             $approval['Approval']['record_details'] = array();
-            $approval['Approval']['display_comments'] = $this->_dashboard_approval_comment($approval, $previousStepCache);
+            $currentStep = $steps[$approval['Approval']['approval_step_id'] ?? ''] ?? array();
+            $approval['Approval']['display_comments'] = $this->_dashboard_approval_comment($approval, $currentStep, $previousStepCache);
 
             $controllerName = $approval['Approval']['controller_name'];
             $modelName = $approval['Approval']['model_name'];
@@ -1175,32 +1207,25 @@ class UsersController extends AppController {
         return $approvals;
     }
 
-    protected function _dashboard_approval_comment($approval = array(), &$previousStepCache = array()) {
-        $fallback = isset($approval['Approval']['comments']) ? $approval['Approval']['comments'] : '';
-        if(empty($approval['Approval']['approval_step_id'])) return $fallback;
+    protected function _dashboard_approval_comment($approval, $currentStep, &$previousStepCache) {
+        $fallback = $approval['Approval']['comments'] ?? '';
+        if (!$currentStep) return $fallback;
 
         try {
-            $stepId = $approval['Approval']['approval_step_id'];
-            if(!array_key_exists($stepId, $previousStepCache)){
-                $currentStep = $this->ApprovalStep->find('first', array(
+            $stepId = $currentStep['id'];
+            if (!array_key_exists($stepId, $previousStepCache)) {
+                $previousStep = $this->ApprovalStep->find('first', array(
                     'recursive' => -1,
-                    'conditions' => array('ApprovalStep.id' => $stepId)
+                    'fields' => array('ApprovalStep.id'),
+                    'conditions' => array(
+                        'ApprovalStep.approval_process_id' => $currentStep['approval_process_id'],
+                        'ApprovalStep.process_step <' => $currentStep['process_step'],
+                        'ApprovalStep.publish' => 1,
+                        'ApprovalStep.soft_delete' => 0
+                    ),
+                    'order' => array('ApprovalStep.process_step' => 'DESC')
                 ));
-                $previousStepCache[$stepId] = null;
-                if(!empty($currentStep['ApprovalStep'])){
-                    $previousStep = $this->ApprovalStep->find('first', array(
-                        'recursive' => -1,
-                        'fields' => array('ApprovalStep.id'),
-                        'conditions' => array(
-                            'ApprovalStep.approval_process_id' => $currentStep['ApprovalStep']['approval_process_id'],
-                            'ApprovalStep.process_step <' => $currentStep['ApprovalStep']['process_step'],
-                            'ApprovalStep.publish' => 1,
-                            'ApprovalStep.soft_delete' => 0
-                        ),
-                        'order' => array('ApprovalStep.process_step' => 'DESC')
-                    ));
-                    if(!empty($previousStep['ApprovalStep']['id'])) $previousStepCache[$stepId] = $previousStep['ApprovalStep']['id'];
-                }
+                $previousStepCache[$stepId] = $previousStep['ApprovalStep']['id'] ?? null;
             }
             if(empty($previousStepCache[$stepId])) return $fallback;
 

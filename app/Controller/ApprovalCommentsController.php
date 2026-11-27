@@ -19,23 +19,30 @@ class ApprovalCommentsController extends AppController {
     
         $this->layout = 'ajax';
 
-        if(!$this->request->params['named']['approval_step_id']){
-            echo __("Approval Step Missing.");
-            exit;
-        }
-
         $approvalComments = $this->ApprovalComment->find('all', array('order' => array('ApprovalComment.sr_no' => 'ASC'), 'conditions' => array('ApprovalComment.approval_id' => $this->request->params['named']['approval_id'])));
         $this->set('approvalComments', $approvalComments);
 
 
         // get record details
         $approval = $this->ApprovalComment->Approval->find('first',array('recursive'=>0, 'conditions'=>array('Approval.id'=>$this->request->params['named']['approval_id'])));
+        if (empty($approval['Approval']) || $approval['Approval']['company_id'] !== $this->Session->read('User.company_id')) {
+            throw new NotFoundException(__('Approval record not found.'));
+        }
+        if (empty($approval['Approval']['approval_step_id']) && empty($this->request->params['named']['approval_step_id'])) {
+            throw new NotFoundException(__('Approval Step Missing.'));
+        }
         $this->set('approval', $approval);
         if (!$approvalComments) {            
             // if no comments get approval details
             $approval = $this->ApprovalComment->Approval->find('first', array('conditions' => array('Approval.id' => $this->request->params['named']['approval_id'])));
             $this->set('approval', $approval);
         }
+        $creatorApproval = $this->_creator_approval($approval);
+        $this->set(array(
+            'creatorApprovalMode' => $creatorApproval !== null,
+            'creatorCanApprove' => $creatorApproval === true,
+            'canDecideApproval' => $creatorApproval ?? $this->_can_decide_approval($approval),
+        ));
         $approversLists = $this->_get_approver_list();        
         $approversLists[$approval['Approval']['from']] = $approval['From']['name'];
         $this->set('approversLists', $approversLists);
@@ -43,7 +50,7 @@ class ApprovalCommentsController extends AppController {
         $this->_fetch_approval_steps();
 
         $this->loadModel('ApprovalStep');
-        $currentStep = $this->ApprovalStep->find('first',array('conditions'=>array('ApprovalStep.id'=>$this->request->params['named']['approval_step_id'])));
+        $currentStep = $this->ApprovalStep->find('first',array('conditions'=>array('ApprovalStep.id'=>$approval['Approval']['approval_step_id'])));
         $this->set('currentStep',$currentStep);
 		$nextApprovalStep = array();
 		$previousApprovalStep = array();
@@ -51,16 +58,7 @@ class ApprovalCommentsController extends AppController {
 		$nextApproverRequired = false;
 		$nextApprovalUserLabel = 'Select user';
 		if(!empty($currentStep['ApprovalStep'])){
-			$previousApprovalStep = $this->ApprovalStep->find('first',array(
-				'recursive'=>-1,
-				'conditions'=>array(
-					'ApprovalStep.approval_process_id'=>$currentStep['ApprovalStep']['approval_process_id'],
-					'ApprovalStep.process_step <'=>$currentStep['ApprovalStep']['process_step'],
-					'ApprovalStep.publish'=>1,
-					'ApprovalStep.soft_delete'=>0
-				),
-				'order'=>array('ApprovalStep.process_step'=>'DESC')
-			));
+			$previousApprovalStep = $this->_find_previous_approval_step($currentStep['ApprovalStep']);
 			$nextApprovalStep = $this->ApprovalStep->find('first',array(
 				'recursive'=>-1,
 				'conditions'=>array(
@@ -78,10 +76,11 @@ class ApprovalCommentsController extends AppController {
 					'Approval.record'=>$approval['Approval']['record'],
 					'Approval.approval_step_id'=>$approval['Approval']['approval_step_id'],
 					'Approval.id !='=>$approval['Approval']['id'],
+					'Approval.approval_cycle'=>$approval['Approval']['approval_cycle'],
 					'Approval.soft_delete'=>0,
 					'OR'=>array('Approval.approval_status !='=>1,'Approval.approval_status'=>null)
 				)));
-				$nextApproverRequired = (isset($currentStep['ApprovalStep']['approval_type']) && (int)$currentStep['ApprovalStep']['approval_type'] === 1) || $otherPendingApprovals == 0;
+				$nextApproverRequired = $creatorApproval === true || (isset($currentStep['ApprovalStep']['approval_type']) && (int)$currentStep['ApprovalStep']['approval_type'] === 1) || $otherPendingApprovals == 0;
 			}
 		}
 		$this->set(compact('nextApprovalStep','previousApprovalStep','nextApproversList','nextApproverRequired','nextApprovalUserLabel'));
@@ -89,9 +88,64 @@ class ApprovalCommentsController extends AppController {
         $this->set('approval_step_id',$approval_step_id);
     }
 
+    // Null means this approval uses the existing respondent approval rules.
+    protected function _creator_approval($approval) {
+        $approval = $approval['Approval'] ?? array();
+        $companyId = $this->Session->read('User.company_id');
+        if (!$companyId || ($approval['company_id'] ?? null) !== $companyId || empty($approval['approval_step_id'])) return null;
+        $this->loadModel('ApprovalStep');
+        $step = $this->ApprovalStep->find('first', array('recursive'=>-1, 'conditions'=>array(
+            'ApprovalStep.id'=>$approval['approval_step_id'], 'ApprovalStep.company_id'=>$companyId,
+            'ApprovalStep.soft_delete'=>0,
+        )));
+        if (($step['ApprovalStep']['who_can_approve'] ?? '') !== 'creator') return null;
+        $model = $approval['model_name'];
+        $this->loadModel($model);
+        $record = $this->$model->find('first', array('recursive'=>-1, 'fields'=>array($model.'.created_by'), 'conditions'=>array(
+            $model.'.id'=>$approval['record'], $model.'.company_id'=>$companyId,
+        )));
+        return !empty($record[$model]['created_by']) && $record[$model]['created_by'] === $this->Session->read('User.id');
+    }
+
+    protected function _can_decide_approval($approval) {
+        $userId = $this->Session->read('User.id');
+        $companyId = $this->Session->read('User.company_id');
+        if (!$userId || !$companyId || empty($approval['Approval'])
+            || $approval['Approval']['company_id'] !== $companyId) {
+            return false;
+        }
+        if ($this->Session->read('User.is_approver')) {
+            return true;
+        }
+
+        $tableName = Inflector::tableize($approval['Approval']['model_name']);
+        if ($tableName !== $approval['Approval']['controller_name']) {
+            return false;
+        }
+        $this->loadModel('CustomTable');
+        $table = $this->CustomTable->find('first', array(
+            'recursive' => -1,
+            'fields' => array('CustomTable.approvers'),
+            'conditions' => array(
+                'CustomTable.table_name' => $tableName,
+                'CustomTable.company_id' => $companyId,
+                'CustomTable.soft_delete' => 0,
+            ),
+        ));
+        $approvers = json_decode(isset($table['CustomTable']['approvers']) ? $table['CustomTable']['approvers'] : '[]', true);
+        return is_array($approvers) && in_array($userId, $approvers, true);
+    }
+
     public function next_step_status($approvalId = null) {
         $this->autoRender = false;
         $this->response->type('json');
+
+        $userId = $this->Session->read('User.id');
+        if (!$userId) {
+            $this->response->statusCode(401);
+            $this->response->body(json_encode(array('next_approver_required' => false)));
+            return $this->response;
+        }
 
         if(isset($this->request->params['named']['approval_id'])){
             $approvalId = $this->request->params['named']['approval_id'];
@@ -101,12 +155,23 @@ class ApprovalCommentsController extends AppController {
             'recursive' => -1,
             'conditions' => array('Approval.id' => $approvalId)
         ));
-        $currentUserIds = array_filter(array(
-            $this->Session->read('User.id'),
-            $this->Session->read('User.employee_id')
-        ));
+        $currentUserIds = array_filter(array($userId, $this->Session->read('User.employee_id')));
 
-        if(empty($approval['Approval']) || !in_array($approval['Approval']['user_id'], $currentUserIds)){
+        $pending = $approval['Approval'] ?? array();
+        $company = $this->Session->read('User.company_id');
+        $creatorApproval = $this->_creator_approval($approval);
+        $recipientId = $pending['user_id'] ?? null;
+        $commentId = $this->request->params['named']['comment_id'] ?? null;
+        if ($commentId && $pending) {
+            $comment = $this->ApprovalComment->find('first', array('recursive' => -1,
+                'fields' => array('ApprovalComment.user_id'),
+                'conditions' => array('ApprovalComment.id' => $commentId, 'ApprovalComment.approval_id' => $approvalId,
+                    'ApprovalComment.response_status' => 0, 'ApprovalComment.soft_delete' => 0)));
+            $recipientId = $comment['ApprovalComment']['user_id'] ?? null;
+        }
+        if (!$company || ($pending['company_id'] ?? null) !== $company || (int)($pending['soft_delete'] ?? 1) !== 0
+            || (int)($pending['status'] ?? 0) === 1 || (int)($pending['approval_status'] ?? 0) !== 0
+            || !in_array($recipientId, $currentUserIds, true) || !($creatorApproval ?? $this->_can_decide_approval($approval))) {
             $this->response->statusCode(403);
             $this->response->body(json_encode(array('next_approver_required' => false)));
             return $this->response;
@@ -117,18 +182,37 @@ class ApprovalCommentsController extends AppController {
             'recursive' => -1,
             'conditions' => array('ApprovalStep.id' => $approval['Approval']['approval_step_id'])
         ));
+        if (($this->request->params['named']['direction'] ?? '') === 'previous') {
+            $previousStep = !empty($currentStep['ApprovalStep'])
+                ? $this->_find_previous_approval_step($currentStep['ApprovalStep']) : array();
+
+            if (empty($previousStep['ApprovalStep'])) {
+                $this->response->statusCode(409);
+                $this->response->body(json_encode(array('message' => __('There is no previous approval step.'))));
+            } elseif (!$this->_previous_step_approver_ids($pending, $previousStep['ApprovalStep'])) {
+                $this->response->statusCode(409);
+                $this->response->body(json_encode(array('message' => __('No eligible users are available for the previous approval step.'))));
+            } else {
+                $this->response->body(json_encode(array('previous_step_id' => $previousStep['ApprovalStep']['id'])));
+            }
+            return $this->response;
+        }
+
         if(empty($currentStep['ApprovalStep'])){
             $this->response->body(json_encode(array('next_approver_required' => false)));
             return $this->response;
         }
 
-        $nextStepCount = $this->ApprovalStep->find('count', array(
+        $nextStep = $this->ApprovalStep->find('first', array(
+            'recursive' => -1,
+            'fields' => array('ApprovalStep.id'),
             'conditions' => array(
                 'ApprovalStep.approval_process_id' => $currentStep['ApprovalStep']['approval_process_id'],
                 'ApprovalStep.process_step >' => $currentStep['ApprovalStep']['process_step'],
                 'ApprovalStep.publish' => 1,
                 'ApprovalStep.soft_delete' => 0
-            )
+            ),
+            'order' => array('ApprovalStep.process_step' => 'ASC')
         ));
         $otherPendingApprovals = $this->ApprovalComment->Approval->find('count', array(
             'conditions' => array(
@@ -136,6 +220,7 @@ class ApprovalCommentsController extends AppController {
                 'Approval.model_name' => $approval['Approval']['model_name'],
                 'Approval.approval_step_id' => $approval['Approval']['approval_step_id'],
                 'Approval.id !=' => $approval['Approval']['id'],
+                'Approval.approval_cycle' => $approval['Approval']['approval_cycle'],
                 'Approval.soft_delete' => 0,
                 'OR' => array(
                     'Approval.approval_status !=' => 1,
@@ -143,12 +228,13 @@ class ApprovalCommentsController extends AppController {
                 )
             )
         ));
-        $nextApproverRequired = $nextStepCount > 0 && (
-            (int)$currentStep['ApprovalStep']['approval_type'] === 1 || (int)$otherPendingApprovals === 0
+        $nextApproverRequired = !empty($nextStep['ApprovalStep']['id']) && (
+            $creatorApproval === true || (int)$currentStep['ApprovalStep']['approval_type'] === 1 || (int)$otherPendingApprovals === 0
         );
 
         $this->response->body(json_encode(array(
             'next_approver_required' => $nextApproverRequired,
+            'next_step_id' => $nextApproverRequired ? $nextStep['ApprovalStep']['id'] : null,
             'pending_approvals' => $otherPendingApprovals
         )));
         return $this->response;
@@ -158,11 +244,15 @@ class ApprovalCommentsController extends AppController {
 
     public function add_response($id = null, $response = null, $to = null, $approval_step_id = null) {
         
-        $id = $this->request->data['id'];
+        $id = $this->request->data('id');
         $response = $this->request->data['response'];
-        $to = $this->request->data['to'];
+        $to = $this->request->data('to');
         $approval_id = $this->request->data['approval_id'];
-        $approval_status = $this->request->data['approval_status'];
+        $approval_status = $this->request->data('approval_status');
+        if ($approval_status !== null && !in_array($approval_status, array(0, 1, 2, 3, '0', '1', '2', '3'), true)) {
+            $this->set('responseresult', __('Invalid approval status.'));
+            return;
+        }
         $approval_step_id = $this->request->data['approval_step_id'];
 		$nextApproverIds = isset($this->request->data['next_approver_ids']) ? $this->request->data['next_approver_ids'] : (isset($this->request->data['next_approver_id']) ? $this->request->data['next_approver_id'] : array());
 		if(!is_array($nextApproverIds)) $nextApproverIds = array($nextApproverIds);
@@ -171,11 +261,39 @@ class ApprovalCommentsController extends AppController {
 		$activeApproval = $this->ApprovalComment->Approval->find('first',array('recursive'=>-1,'conditions'=>array('Approval.id'=>$approval_id)));
 		$currentUserIds = array_filter(array($this->Session->read('User.id'), $this->Session->read('User.employee_id')));
 
-        // if(empty($activeApproval['Approval']) || !in_array($activeApproval['Approval']['user_id'], $currentUserIds) || !in_array($activeApproval['Approval']['approval_status'], array(0, null))){
-		// 	$this->set('responseresult',__('This approval is no longer pending for the current user.'));
-		// 	return;
-		// }
-        
+        $creatorApproval = $this->_creator_approval($activeApproval);
+        if (in_array((string)$approval_status, array('1', '2', '3'), true)) {
+            $pendingApproval = !empty($activeApproval['Approval'])
+                && (int)$activeApproval['Approval']['soft_delete'] === 0
+                && (int)$activeApproval['Approval']['status'] !== 1
+                && (int)$activeApproval['Approval']['approval_status'] === 0
+                && $activeApproval['Approval']['approval_step_id'] === $approval_step_id;
+            $recipientId = $pendingApproval ? $activeApproval['Approval']['user_id'] : null;
+            if ($pendingApproval && $id) {
+                $pendingComment = $this->ApprovalComment->find('first', array(
+                    'recursive' => -1,
+                    'fields' => array('ApprovalComment.user_id'),
+                    'conditions' => array(
+                        'ApprovalComment.id' => $id,
+                        'ApprovalComment.approval_id' => $approval_id,
+                        'ApprovalComment.response_status' => 0,
+                        'ApprovalComment.soft_delete' => 0,
+                    ),
+                ));
+                $recipientId = isset($pendingComment['ApprovalComment']['user_id'])
+                    ? $pendingComment['ApprovalComment']['user_id'] : null;
+            }
+            $mayDecide = in_array($recipientId, $currentUserIds, true)
+                && ($creatorApproval ?? $this->_can_decide_approval($activeApproval));
+            if (!$pendingApproval || !$mayDecide) {
+                if ((int)$approval_status === 3) {
+                    $this->response->statusCode($this->Session->read('User.id') ? 403 : 401);
+                }
+                $this->set('responseresult', __('This approval is no longer pending for the current user.'));
+                return;
+            }
+        }
+
         if($to == -1 || $id == -1 || $approval_id == -1 || $approval_step_id == ''){
             $this->set('responseresult','Approval process step is missing.');            
         }
@@ -185,7 +303,9 @@ class ApprovalCommentsController extends AppController {
         }
 
 		if((int)$approval_status === 3){
-			$this->_return_to_previous_step($activeApproval, $id, $response);
+            if (!$this->_return_to_previous_step($activeApproval, $id, $response)) {
+                $this->response->statusCode(409);
+            }
 			return;
 		}
         if($approval_status == 1){
@@ -223,6 +343,7 @@ class ApprovalCommentsController extends AppController {
 							'Approval.record'=>$approval['Approval']['record'],
 							'Approval.approval_step_id'=>$approval['Approval']['approval_step_id'],
 							'Approval.user_id !='=>$approval['Approval']['user_id'],
+                            'Approval.approval_cycle'=>$approval['Approval']['approval_cycle'],
 							'Approval.soft_delete'=>0,
 							'OR'=>array(
 								'Approval.approval_status !='=>1,
@@ -230,7 +351,7 @@ class ApprovalCommentsController extends AppController {
 							)
 						)
 					));
-					if($pendingBeforeApproval == 0 || (isset($currentStep['ApprovalStep']['approval_type']) && (int)$currentStep['ApprovalStep']['approval_type'] === 1)){
+					if($creatorApproval === true || $pendingBeforeApproval == 0 || (isset($currentStep['ApprovalStep']['approval_type']) && (int)$currentStep['ApprovalStep']['approval_type'] === 1)){
 						$allowedNextApprovers = $this->_get_approver_lists($approval['Approval']['from'], $nextStep['ApprovalStep']);
 						if(empty($nextApproverIds) || array_diff($nextApproverIds, array_keys($allowedNextApprovers))){
 							$this->set('responseresult',__('Select one or more valid next approvers before approving this step.'));
@@ -240,6 +361,7 @@ class ApprovalCommentsController extends AppController {
                     if($approval){
                         $approval['Approval']['status'] = $approval['Approval']['approval_status'] = 1;
                         $approval['Approval']['approver_comments'] = $response;
+                        if ($creatorApproval === true) $approval['Approval']['approved_by'] = $this->Session->read('User.employee_id');
                         $this->ApprovalComment->Approval->create();
                         $this->ApprovalComment->Approval->save($approval,false);
                     }
@@ -252,6 +374,7 @@ class ApprovalCommentsController extends AppController {
                             'Approval.record'=>$approval['Approval']['record'],
                             'Approval.approval_step_id'=>$approval['Approval']['approval_step_id'],
                             'Approval.user_id != '=>$approval['Approval']['user_id'],
+                            'Approval.approval_cycle'=>$approval['Approval']['approval_cycle'],
 							'Approval.soft_delete'=>0,
 							'OR'=>array(
 								'Approval.approval_status !='=>1,
@@ -259,8 +382,8 @@ class ApprovalCommentsController extends AppController {
 							)
                         )
                     ));
-					if(isset($currentStep['ApprovalStep']['approval_type']) && (int)$currentStep['ApprovalStep']['approval_type'] === 1){
-						$this->_close_remaining_any_mode_approvals($approval);
+					if($creatorApproval === true || (isset($currentStep['ApprovalStep']['approval_type']) && (int)$currentStep['ApprovalStep']['approval_type'] === 1)){
+						$this->_close_remaining_any_mode_approvals($approval, $creatorApproval === true);
 						$addtionalApprovals = 0;
 					}
                     
@@ -314,6 +437,7 @@ class ApprovalCommentsController extends AppController {
 									$nextApprovalCount = $this->_create_next_step_approvals($approval, $nextStep, $nextApproverIds, $response);
                             }
                             $this->_sent_approval_email($approval['Approval']['from'],1,$response,$model);
+                            $this->set('savedApprovalStepId', $rec[$model]['approval_step_id']);
                             if($addtionalApprovals == 0 && $nextApprovalCount > 0){
                                 $this->set('responseresult',__('Approved and sent directly to the next approval step.'));
                             }else if($addtionalApprovals == 0){
@@ -336,6 +460,7 @@ class ApprovalCommentsController extends AppController {
                     if($approval){
                         $approval['Approval']['status'] = $approval['Approval']['approval_status'] = 1;
                         $approval['Approval']['approver_comments'] = $response;
+                        if ($creatorApproval === true) $approval['Approval']['approved_by'] = $this->Session->read('User.employee_id');
                         $this->ApprovalComment->Approval->create();
                         $this->ApprovalComment->Approval->save($approval,false);
                     }
@@ -359,6 +484,7 @@ class ApprovalCommentsController extends AppController {
                             'Approval.record'=>$approval['Approval']['record'],
                             'Approval.approval_step_id'=>$approval['Approval']['approval_step_id'],
                             'Approval.user_id != '=>$approval['Approval']['user_id'],
+                            'Approval.approval_cycle'=>$approval['Approval']['approval_cycle'],
 							'Approval.soft_delete'=>0,
 							'OR'=>array(
 								'Approval.approval_status !='=>1,
@@ -366,8 +492,8 @@ class ApprovalCommentsController extends AppController {
 							)
                         )
                     ));
-					if(isset($currentStep['ApprovalStep']['approval_type']) && (int)$currentStep['ApprovalStep']['approval_type'] === 1){
-						$this->_close_remaining_any_mode_approvals($approval);
+					if($creatorApproval === true || (isset($currentStep['ApprovalStep']['approval_type']) && (int)$currentStep['ApprovalStep']['approval_type'] === 1)){
+						$this->_close_remaining_any_mode_approvals($approval, $creatorApproval === true);
 						$addtionalApprovals = 0;
 					}
 
@@ -417,7 +543,8 @@ class ApprovalCommentsController extends AppController {
 
                         $this->$model->create();
                         if($this->$model->save($rec,false)){
-                            $this->set('responseresult','Comment added.'); 
+                            $this->set('savedApprovalStepId', $rec[$model]['approval_step_id'] ?? '');
+                            $this->set('responseresult','Comment added.');
                             $this->_sent_approval_email($approval['Approval']['from'],1,$response,$model);
                         }else{
                             $this->set('responseresult','Failed to add response.');                            
@@ -460,7 +587,7 @@ class ApprovalCommentsController extends AppController {
                     $approvalComment['ApprovalComment']['response_status'] = 0;                    
                     $this->ApprovalComment->create();
                     if ($this->ApprovalComment->save($approvalComment['ApprovalComment'],false)) {
-                        $this->_sent_approval_email($to,0,$response,$model);
+                        $this->_sent_approval_email($to,0,$response,$activeApproval['Approval']['model_name']);
                     } else {
                         $this->set('responseresult','Failed to add response.');
                     }
@@ -470,14 +597,15 @@ class ApprovalCommentsController extends AppController {
                 if ($approval_id) {
                     $approval = $this->ApprovalComment->Approval->find('first', array('conditions' => array('Approval.id' => $approval_id), 'recursive' => - 1));
                     if ($approval) {
+                        $replyTo = !empty($approval['Approval']['approval_step_id']) ? $approval['Approval']['from'] : $to;
                         $approvalComment['ApprovalComment']['from'] = $this->Session->read('User.id');
-                        $approvalComment['ApprovalComment']['user_id'] = $to;
+                        $approvalComment['ApprovalComment']['user_id'] = $replyTo;
                         $approvalComment['ApprovalComment']['approval_id'] = $approval_id;
                         $approvalComment['ApprovalComment']['response_status'] = 0;
                         $approvalComment['ApprovalComment']['comments'] = $response;
                         $this->ApprovalComment->create();
                         if ($this->ApprovalComment->save($approvalComment['ApprovalComment'],false)) {
-                            $this->_sent_approval_email($to,0,$response,$model);
+                            $this->_sent_approval_email($replyTo,0,$response,$activeApproval['Approval']['model_name']);
                         } else {
                             $this->set('responseresult','Failed to add response.');
                         }
@@ -488,7 +616,7 @@ class ApprovalCommentsController extends AppController {
     }
 
 
-	protected function _close_remaining_any_mode_approvals($currentApproval = null){
+	protected function _close_remaining_any_mode_approvals($currentApproval = null, $byCreator = false){
 		if(empty($currentApproval['Approval'])) return;
 		$approval = $currentApproval['Approval'];
 		$remaining = $this->ApprovalComment->Approval->find('all',array(
@@ -498,6 +626,7 @@ class ApprovalCommentsController extends AppController {
 				'Approval.model_name'=>$approval['model_name'],
 				'Approval.approval_step_id'=>$approval['approval_step_id'],
 				'Approval.id !='=>$approval['id'],
+				'Approval.approval_cycle'=>$approval['approval_cycle'],
 				'Approval.soft_delete'=>0,
 				'OR'=>array('Approval.approval_status !='=>1,'Approval.approval_status'=>null)
 			)
@@ -505,47 +634,34 @@ class ApprovalCommentsController extends AppController {
 		foreach($remaining as $parallelApproval){
 			$parallelApproval['Approval']['status'] = 1;
 			$parallelApproval['Approval']['approval_status'] = 1;
-			$parallelApproval['Approval']['approver_comments'] = __('Step completed by another approver under Any approval mode.');
+			$parallelApproval['Approval']['approver_comments'] = $byCreator ? __('Step approved by the record creator.') : __('Step completed by another approver under Any approval mode.');
 			$parallelApproval['Approval']['approved_date_time'] = date('Y-m-d H:i:s');
 			$this->ApprovalComment->Approval->create();
 			$this->ApprovalComment->Approval->save($parallelApproval,false);
 		}
 	}
 
-	protected function _return_to_previous_step($currentApproval = array(), $approvalCommentId = null, $response = ''){
-		if(empty($currentApproval['Approval'])){
-			$this->set('responseresult',__('Approval record not found.'));
-			return false;
-		}
-		$approval = $currentApproval['Approval'];
-		$this->loadModel('ApprovalStep');
-		$currentStep = $this->ApprovalStep->find('first',array('recursive'=>-1,'conditions'=>array('ApprovalStep.id'=>$approval['approval_step_id'])));
-		if(empty($currentStep['ApprovalStep'])){
-			$this->set('responseresult',__('Current approval step was not found.'));
-			return false;
-		}
-		$previousStep = $this->ApprovalStep->find('first',array(
+	protected function _find_previous_approval_step($currentStep) {
+		return $this->ApprovalStep->find('first',array(
 			'recursive'=>-1,
 			'conditions'=>array(
-				'ApprovalStep.approval_process_id'=>$currentStep['ApprovalStep']['approval_process_id'],
-				'ApprovalStep.process_step <'=>$currentStep['ApprovalStep']['process_step'],
+				'ApprovalStep.approval_process_id'=>$currentStep['approval_process_id'],
+				'ApprovalStep.process_step <'=>$currentStep['process_step'],
 				'ApprovalStep.publish'=>1,
 				'ApprovalStep.soft_delete'=>0
 			),
 			'order'=>array('ApprovalStep.process_step'=>'DESC')
 		));
-		if(empty($previousStep['ApprovalStep'])){
-			$this->set('responseresult',__('This is the first approval step and cannot be returned further.'));
-			return false;
-		}
+	}
 
+	protected function _previous_step_approver_ids($approval, $previousStep) {
 		$previousCycle = $this->ApprovalComment->Approval->find('first',array(
 			'recursive'=>-1,
 			'fields'=>array('MAX(Approval.approval_cycle) AS max_cycle'),
 			'conditions'=>array(
 				'Approval.record'=>$approval['record'],
 				'Approval.model_name'=>$approval['model_name'],
-				'Approval.approval_step_id'=>$previousStep['ApprovalStep']['id'],
+				'Approval.approval_step_id'=>$previousStep['id'],
 				'Approval.approval_cycle <='=>(int)$approval['approval_cycle'],
 				'Approval.soft_delete'=>0
 			)
@@ -553,7 +669,7 @@ class ApprovalCommentsController extends AppController {
 		$previousApprovalConditions = array(
 			'Approval.record'=>$approval['record'],
 			'Approval.model_name'=>$approval['model_name'],
-			'Approval.approval_step_id'=>$previousStep['ApprovalStep']['id'],
+			'Approval.approval_step_id'=>$previousStep['id'],
 			'Approval.soft_delete'=>0
 		);
 		if(isset($previousCycle[0]['max_cycle'])) $previousApprovalConditions['Approval.approval_cycle'] = $previousCycle[0]['max_cycle'];
@@ -568,7 +684,29 @@ class ApprovalCommentsController extends AppController {
 			if(!empty($previousApprovalRow['Approval']['user_id'])) $previousApproverIds[] = $previousApprovalRow['Approval']['user_id'];
 		}
 		$previousApproverIds = array_values(array_unique($previousApproverIds));
-		if(empty($previousApproverIds)) $previousApproverIds = array_keys((array)$this->_get_approver_lists($approval['from'], $previousStep['ApprovalStep']));
+		if(empty($previousApproverIds)) $previousApproverIds = array_keys((array)$this->_get_approver_lists($approval['from'], $previousStep));
+		return $previousApproverIds;
+	}
+
+	protected function _return_to_previous_step($currentApproval = array(), $approvalCommentId = null, $response = ''){
+		if(empty($currentApproval['Approval'])){
+			$this->set('responseresult',__('Approval record not found.'));
+			return false;
+		}
+		$approval = $currentApproval['Approval'];
+		$this->loadModel('ApprovalStep');
+		$currentStep = $this->ApprovalStep->find('first',array('recursive'=>-1,'conditions'=>array('ApprovalStep.id'=>$approval['approval_step_id'])));
+		if(empty($currentStep['ApprovalStep'])){
+			$this->set('responseresult',__('Current approval step was not found.'));
+			return false;
+		}
+		$previousStep = $this->_find_previous_approval_step($currentStep['ApprovalStep']);
+		if(empty($previousStep['ApprovalStep'])){
+			$this->set('responseresult',__('This is the first approval step and cannot be returned further.'));
+			return false;
+		}
+
+		$previousApproverIds = $this->_previous_step_approver_ids($approval, $previousStep['ApprovalStep']);
 		if(empty($previousApproverIds)){
 			$this->set('responseresult',__('No eligible users are available for the previous approval step.'));
 			return false;
@@ -673,6 +811,7 @@ class ApprovalCommentsController extends AppController {
 
 		foreach($previousApproverIds as $previousApproverId) $this->_sent_approval_email($previousApproverId,2,$response,$approval['model_name']);
 		if(!empty($approval['from']) && !in_array($approval['from'], $previousApproverIds)) $this->_sent_approval_email($approval['from'],2,$response,$approval['model_name']);
+		$this->set('savedApprovalStepId', $previousStep['ApprovalStep']['id']);
 		$this->set('responseresult',__('Returned to previous step: %s.', $previousStep['ApprovalStep']['title']));
 		return true;
 	}

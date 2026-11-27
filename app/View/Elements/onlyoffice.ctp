@@ -211,6 +211,12 @@ if($filetype != null){
         }
 
         $callbackUrl .= '/user:'.$this->Session->read('User.id');
+        if (strpos($callbackUrl, 'custom_tables/save_rec_doc/') !== false) {
+            $recordMode = $mode === 'edit' ? 'edit' : 'view';
+            $callbackUser = $this->Session->read('User.id');
+            $callbackUrl .= '/record_mode:' . $recordMode . '/record_signature:' .
+                hash_hmac('sha256', "record-document:$company_id:$record_id:$callbackUser:$recordMode", Configure::read('Security.salt'));
+        }
 
         if($this->request->data['QcDocument']['allow_download'] == true){
             $allow_download = true;

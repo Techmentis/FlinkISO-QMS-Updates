@@ -26,7 +26,8 @@
 											<th rowspan="2" width="80">#</th>
 											<th rowspan="2"><?php echo h(__('Title')); ?></th>
 											<th rowspan="2"><?php echo h(__('Comment')); ?></th>
-											<th colspan="6"><?php echo h(__('Send To')); ?></th>							
+											<th rowspan="2"><?php echo h(__('Who can approve?')); ?></th>
+											<th colspan="7"><?php echo h(__('Send To')); ?></th>
 										</tr>
 										<tr>
 											<th><?php echo h(__('Reviwer')); ?></th>							
@@ -45,6 +46,7 @@
 												<td><?php echo $approvalStep['process_step'];?></td>
 												<td><?php echo $approvalStep['title'];?></td>
 												<td><?php echo $approvalStep['comments'];?></td>
+												<td><?php echo h(($approvalStep['who_can_approve'] ?? '') === 'creator' ? __('Creator') : __('Respondent / Approvers')); ?></td>
 												
 												<td><?php if($approvalStep['send_to_reviwers'])echo '<i class="fa fa-check"></i>'; ?></td>								
 												<td><?php if($approvalStep['send_to_approvers'])echo '<i class="fa fa-check"></i>'; ?></td>

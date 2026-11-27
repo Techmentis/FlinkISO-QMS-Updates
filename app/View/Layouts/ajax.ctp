@@ -15,6 +15,7 @@
  */
 ?>
 <?php echo $this->fetch('content'); ?>
+<?php if (!empty($approvalStepRequiredFields)) echo $this->element('approval_step_required_fields'); ?>
 <?php
 	if($customTable){
 		if($this->action == 'add'){
@@ -36,30 +37,4 @@
 
 	}
 </script>
-<?php foreach(json_decode($customTable['CustomTable']['fields'],true) as $fields){  
-		if($fields['field_type'] == 5 && $fields['default_date_from'] != -1){ 
-			if($fields['default_date_from'] == "Today"){ ?>
-				<script type="text/javascript">	
-					$("#<?php echo Inflector::classify($customTable['CustomTable']['table_name']);?><?php echo Inflector::classify($fields['field_name']);?>").val("<?php echo date('Y-m-d');?>");
-				</script>
-			<?php }else{ ?>
-		
-			<script type="text/javascript">				
-				$("#<?php echo Inflector::classify($customTable['CustomTable']['table_name']);?><?php echo Inflector::classify($fields['default_date_from']);?>").on('change',function(){
-					$.ajax({
-						type: "POST",
-						dataType: "text",
-						data : {
-						  "linkedTos":<?php echo json_encode($fields);?>,
-						  "fromDate":$("#<?php echo Inflector::classify($customTable['CustomTable']['table_name']);?><?php echo Inflector::classify($fields['default_date_from']);?>").val()
-					  },
-					  url: "<?php echo Router::url('/', true); ?><?php echo $this->request->params['controller'] ?>/add_date_new/",
-					  success: function(data, result) {                                   
-							$("#<?php echo Inflector::classify($customTable['CustomTable']['table_name']);?><?php echo Inflector::classify($fields['field_name']);?>").val(data);
-						},                              
-				}); 
-				})
-			</script>
-		<?php } }
-	}
-?>
+<?php if (!empty($customTable)) echo $this->element('custom_field_date_defaults'); ?>

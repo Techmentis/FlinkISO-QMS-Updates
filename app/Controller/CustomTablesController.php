@@ -23,6 +23,7 @@ class CustomTablesController extends AppController {
 
     public function beforeFilter(){
         // ONLYOFFICE sends signed callbacks outside the editor's browser session.
+        if ($this->action === 'save_rec_doc') return;
         if (in_array($this->action, array('save_doc', 'save_custom_table_doc'), true)
             && isset($this->request->params['named']['builder_signature'])) return;
         $this->_check_login();
@@ -111,6 +112,14 @@ class CustomTablesController extends AppController {
             }
         }
         return json_encode($clean);
+    }
+
+    private function _encode_field_approval_step_required($steps) {
+        App::uses('TabAccessPolicy', 'Lib');
+        $required = array_filter(TabAccessPolicy::decode($steps), function ($value) {
+            return in_array($value, array(1, '1', true), true);
+        });
+        return json_encode(array_fill_keys(array_keys($required), 1));
     }
 
     private function _encode_field_editors($editors) {
@@ -877,6 +886,10 @@ class CustomTablesController extends AppController {
             if (array_key_exists('approval_step_rules', $field)) {
                 $field['approval_step_rules'] = $this->_encode_field_approval_step_rules($field['approval_step_rules']);
             }
+            if (array_key_exists('approval_step_required', $field)) {
+                $field['approval_step_required'] = $this->_encode_field_approval_step_required($field['approval_step_required']);
+                if ($field['approval_step_required'] === '[]') unset($field['approval_step_required']);
+            }
             if (array_key_exists('child_tables', $field)) {
                 $childTables = $field['child_tables'];
                 for ($pass = 0; $pass < 3 && is_string($childTables); $pass++) {
@@ -1361,6 +1374,7 @@ class CustomTablesController extends AppController {
             $field['who_can_edit_designations'] = json_decode($this->_encode_field_editors(isset($field['who_can_edit_designations']) ? $field['who_can_edit_designations'] : array()), true);
             $field['who_can_edit_departments'] = json_decode($this->_encode_field_editors(isset($field['who_can_edit_departments']) ? $field['who_can_edit_departments'] : array()), true);
             if(isset($field['approval_step_rules'])) $field['approval_step_rules'] = json_decode($this->_encode_field_approval_step_rules($field['approval_step_rules']), true);
+            if(isset($field['approval_step_required'])) $field['approval_step_required'] = json_decode($this->_encode_field_approval_step_required($field['approval_step_required']), true);
             if(isset($field['child_tables']) && is_string($field['child_tables'])){
                 $decodedChildTables = json_decode($field['child_tables'], true);
                 if(is_array($decodedChildTables)) $field['child_tables'] = $decodedChildTables;
@@ -1951,6 +1965,7 @@ class CustomTablesController extends AppController {
                     $fields['who_can_edit_designations'] = $this->_encode_field_editors(isset($fields['who_can_edit_designations']) ? $fields['who_can_edit_designations'] : array());
                     $fields['who_can_edit_departments'] = $this->_encode_field_editors(isset($fields['who_can_edit_departments']) ? $fields['who_can_edit_departments'] : array());
                     if(isset($fields['approval_step_rules'])) $fields['approval_step_rules'] = $this->_encode_field_approval_step_rules($fields['approval_step_rules']);
+                    if(isset($fields['approval_step_required'])) $fields['approval_step_required'] = $this->_encode_field_approval_step_required($fields['approval_step_required']);
                     if((int)$fields['display_type'] === 7 && !empty($fields['show_comments'])) $fields['show_comments'] = base64_encode($fields['show_comments']);
                     if(isset($fields['child_tables']) && is_array($fields['child_tables'])) $fields['child_tables'] = json_encode($fields['child_tables']);
                     if(!empty($fields['field_name'])) $fields['field_name'] = $this->_clean_field_names($fields['field_name']);
@@ -2357,6 +2372,7 @@ class CustomTablesController extends AppController {
                     $fields['who_can_edit_designations'] = $this->_encode_field_editors(isset($fields['who_can_edit_designations']) ? $fields['who_can_edit_designations'] : array());
                     $fields['who_can_edit_departments'] = $this->_encode_field_editors(isset($fields['who_can_edit_departments']) ? $fields['who_can_edit_departments'] : array());
                     if(isset($fields['approval_step_rules'])) $fields['approval_step_rules'] = $this->_encode_field_approval_step_rules($fields['approval_step_rules']);
+                    if(isset($fields['approval_step_required'])) $fields['approval_step_required'] = $this->_encode_field_approval_step_required($fields['approval_step_required']);
                     if((int)$fields['display_type'] === 7 && !empty($fields['show_comments'])) $fields['show_comments'] = base64_encode($fields['show_comments']);
                     if(isset($fields['child_tables']) && is_array($fields['child_tables'])) $fields['child_tables'] = json_encode($fields['child_tables']);
                     if(!empty($fields['field_name'])) $fields['field_name'] = $this->_clean_field_names($fields['field_name']);
@@ -2800,6 +2816,7 @@ class CustomTablesController extends AppController {
                     $fields['who_can_edit_designations'] = $this->_encode_field_editors(isset($fields['who_can_edit_designations']) ? $fields['who_can_edit_designations'] : array());
                     $fields['who_can_edit_departments'] = $this->_encode_field_editors(isset($fields['who_can_edit_departments']) ? $fields['who_can_edit_departments'] : array());
                     if(isset($fields['approval_step_rules'])) $fields['approval_step_rules'] = $this->_encode_field_approval_step_rules($fields['approval_step_rules']);
+                    if(isset($fields['approval_step_required'])) $fields['approval_step_required'] = $this->_encode_field_approval_step_required($fields['approval_step_required']);
                     if($fields['show_comments'])$fields['show_comments'] = base64_encode($fields['show_comments']);
                     if(isset($fields['child_tables']) && is_array($fields['child_tables'])) $fields['child_tables'] = json_encode($fields['child_tables']);
                     $fields['field_name'] = $this->_clean_field_names($fields['field_name']);
@@ -3168,6 +3185,7 @@ class CustomTablesController extends AppController {
                     $fields['who_can_edit_designations'] = $this->_encode_field_editors(isset($fields['who_can_edit_designations']) ? $fields['who_can_edit_designations'] : array());
                     $fields['who_can_edit_departments'] = $this->_encode_field_editors(isset($fields['who_can_edit_departments']) ? $fields['who_can_edit_departments'] : array());
                     if(isset($fields['approval_step_rules'])) $fields['approval_step_rules'] = $this->_encode_field_approval_step_rules($fields['approval_step_rules']);
+                    if(isset($fields['approval_step_required'])) $fields['approval_step_required'] = $this->_encode_field_approval_step_required($fields['approval_step_required']);
                     if($fields['show_comments'])$fields['show_comments'] = base64_encode($fields['show_comments']);
                     if(isset($fields['child_tables']) && is_array($fields['child_tables'])) $fields['child_tables'] = json_encode($fields['child_tables']);
                     $fields['field_name'] = $this->_clean_field_names($fields['field_name']);
@@ -3491,118 +3509,144 @@ class CustomTablesController extends AppController {
 
     public function save_rec_doc() {
         $this->autoRender = false;
-        $local = $this->request->params['named'];
-        
-        if (($body_stream = file_get_contents("php://input")) === FALSE) {
-            echo __("Bad Request");
+        $this->response->type('json');
+        $this->response->body('{"error":1}');
+        $named = $this->request->params['named'];
+        $companyId = $named['company_id'] ?? '';
+        $fileId = $named['record_id'] ?? '';
+        $userId = $named['user'] ?? '';
+        $mode = $named['record_mode'] ?? '';
+        foreach (array($companyId, $fileId, $userId) as $id) {
+            if (!is_string($id) || !preg_match('/^[a-f0-9-]{36}$/iD', $id)) return $this->response;
         }
-        $data = json_decode($body_stream, TRUE);
-        if ($data["status"] == 2) {
-            
-            $data = json_decode($body_stream, TRUE);
-            $record_id = $this->request->params['named']['record_id'];
-            $path_for_save = WWW_ROOT . 'files' . DS . $local['company_id'] . DS . 'files' . DS . $local['record_id'];
+        if (!$this->request->is('post') || !in_array($mode, array('view', 'edit'), true)) return $this->response;
+
+        $signature = $named['record_signature'] ?? '';
+        $expected = hash_hmac('sha256', "record-document:$companyId:$fileId:$userId:$mode", Configure::read('Security.salt'));
+        if (!is_string($signature) || !hash_equals($expected, $signature)) return $this->response;
+
+        $data = json_decode($this->request->input(), true);
+        $status = (int)($data['status'] ?? 0);
+        if (in_array($status, array(1, 3, 4, 7), true)) {
+            $this->response->body('{"error":0}');
+            return $this->response;
+        }
+        if ($mode !== 'edit' || !in_array($status, array(2, 6), true)) return $this->response;
+
+        $directory = WWW_ROOT . 'files' . DS . $companyId . DS . 'files' . DS . $fileId;
+        if (!is_dir($directory) || is_link($directory)) return $this->response;
+        $lock = fopen($directory . DS . '.onlyoffice-save.lock', 'c');
+        if (!$lock) return $this->response;
+        try {
+            if (!flock($lock, LOCK_EX)) return $this->response;
             $this->loadModel('File');
-            $file = $this->File->find('first',array('conditions'=>array('File.id'=>$local['record_id'])));
-            if($file){            
-                $file_type = $file['File']['file_type'];
-                $file_name = $file['File']['name'];
-                
-                $file_name = $this->_clean_table_names($file_name);
-                $file_name = $file_name . '.' . $file_type;
-
-                $file_for_save = $path_for_save . DS . $file_name;
-                $testfolder = new Folder($path_for_save,true, 0777);
-                $testfolder->create($path_for_save);                
-                
-                try{
-                    chmod($path_for_save, 0777);    
-                }catch (Exception $e){
-                    
+            $row = $this->File->find('first', array(
+                'recursive' => -1,
+                'conditions' => array('File.id' => $fileId, 'File.company_id' => $companyId, 'File.soft_delete' => 0)
+            ));
+            $file = $row['File'] ?? array();
+            if (!$file || ($file['record_id'] === 'tmp' && $file['user_id'] !== $userId)) return $this->response;
+            $key = $data['key'] ?? null;
+            if (!is_string($key) || $key === '') return $this->response;
+            $versions = json_decode($file['versions'] ?? '', true);
+            if (!is_array($versions)) $versions = array();
+            if ($key !== $file['file_key']) {
+                if ($status === 2 && in_array($key, array_column($versions, 'key'), true)) {
+                    $this->response->body('{"error":0}');
                 }
-
-                try{
-                    chmod($file_for_save, 0777);
-                }catch (Exception $e){
-                    
-                }
-                $downloadUri = $data["url"];
-
-                if (file_get_contents($downloadUri) === FALSE) {
-                    
-                } else {
-                    $new_data = file_get_contents($downloadUri);
-                    if (file_put_contents($file_for_save, $new_data)) {
-                        $key = $this->_generate_onlyoffice_key($record_id . date('Ymdhis'));
-
-                        $updates = json_decode($file['File']['version_keys'],true);
-                        if(is_array($updates)){
-                            $last_modified = date('Y-m-d H:i:s');
-                            $updates[] = array('version_key'=>$key,'modified'=>$last_modified,'by'=>$local['user']);
-                        }else{
-                            $last_modified = date('Y-m-d H:i:s');
-                            $updates[] = array('version_key'=>$key,'modified'=>$last_modified,'by'=>$local['user']);
-                        }
-
-
-                        $preFileName = 'prev' . '.'.$file_type;
-                        $url = $preFile_for_save = $history_path_for_save . DS . $preFileName;
-                        $url = str_replace('\/','/',$url);
-
-                        $newHistory = array(                            
-                            'key'=>$data['key'],
-                            'version'=>count($updates),
-                            'changes'=> $data['history']['changes'],
-                            'serverVersion'=>$data['history']['serverVersion'],
-                            'created'=>$data['history']['changes'][0]['created'],
-                            'user'=>array(
-                                'id'=>$data['history']['changes'][0]['user']['id'],
-                                'name'=>$data['history']['changes'][0]['user']['name'],
-                                'url'=>$history_path_for_save = $file_for_save.'-hist' . DS . count($updates) . DS . $preFileName
-                            ),
-                        );
-
-                        $versions = json_decode($file['File']['versions'],true);
-                        $versions[] = $newHistory;
-
-                        $file['File']['version_keys'] = json_encode($updates);
-                        $file['File']['versions'] = json_encode($versions);
-                        $file['File']['data_received'] = 'from save_doc custom_tables';
-                        $file['File']['file_key'] = $key;
-                        $file['File']['file_status'] = 1;  
-                        $file['File']['last_saved'] = $last_modified;
-                        $this->File->create();
-                        $this->File->save($file,false);
-
-                        // add -hist folder
-                        $history_path_for_save = $file_for_save.'-hist' . DS . count($updates);
-                        $historyFolder = new Folder($history_path_for_save);
-                        $historyFolder->create($history_path_for_save);                        
-
-                        // save pervious version
-                        $downloadUri = $data["url"];
-
-                        // adding diff.zip file
-                        $changesData = file_get_contents($data["changesurl"]);
-                        file_put_contents($history_path_for_save. DS . "diff.zip", $changesData, LOCK_EX);
-
-                        $fromFile = new File($file_for_save);
-
-                        $new_data = file_get_contents($downloadUri);
-                        if (file_put_contents($preFile_for_save, $new_data,LOCK_EX)) {
-                            
-                        }else{
-                            
-                        }
-
-                    } else {
-                        
-                    }                    
-                }                
+                return $this->response;
             }
-            
+            $extension = $file['file_type'];
+            if (!preg_match('/^[a-z0-9]{1,8}$/iD', $extension)) return $this->response;
+            $filename = $this->_clean_table_names($file['name']) . '.' . $extension;
+            $target = $directory . DS . $filename;
+            if (!is_file($target) || is_link($target)) return $this->response;
+            $contents = $this->_download_record_document($data['url'] ?? null);
+            if ($contents === false || $contents === '') return $this->response;
+            $diff = false;
+            if ($status === 2 && !empty($data['changesurl'])) {
+                $diff = $this->_download_record_document($data['changesurl']);
+                if ($diff === false) return $this->response;
+            }
+            if ($this->_store_record_document($file, $target, $contents, $diff, $data, $versions, $status, $userId)) {
+                $this->response->body('{"error":0}');
+            }
+        } catch (Exception $e) {
+            CakeLog::write('error', 'ONLYOFFICE record document save failed: ' . $e->getMessage());
+        } finally {
+            fclose($lock);
         }
-        echo __("{\"error\":0}");
+        return $this->response;
+    }
+
+    protected function _download_record_document($url) {
+        $download = is_string($url) ? parse_url($url) : false;
+        $server = parse_url(Configure::read('OnlyofficePath'));
+        if (empty($download['host']) || empty($server['host']) || isset($download['user']) || isset($download['pass'])
+            || strcasecmp($download['host'], $server['host']) !== 0
+            || ($download['scheme'] ?? '') !== ($server['scheme'] ?? '')
+            || ($download['port'] ?? null) !== ($server['port'] ?? null)
+            || !in_array($download['scheme'], array('http', 'https'), true)) return false;
+
+        $curl = curl_init($url);
+        curl_setopt_array($curl, array(CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 30, CURLOPT_FAILONERROR => true));
+        $content = curl_exec($curl);
+        $status = curl_getinfo($curl, CURLINFO_HTTP_CODE);
+        curl_close($curl);
+        return $status === 200 ? $content : false;
+    }
+
+    private function _store_record_document($file, $target, $contents, $diff, $data, $versions, $status, $userId) {
+        $directory = dirname($target);
+        $staged = tempnam($directory, '.office-new-');
+        $backup = tempnam($directory, '.office-old-');
+        $history = null;
+        $replaced = $committed = false;
+        try {
+            $mode = fileperms($target) & 0777;
+            if (!$staged || !$backup || file_put_contents($staged, $contents) !== strlen($contents)
+                || !chmod($staged, $mode) || !copy($target, $backup) || !chmod($backup, $mode)) return false;
+            $now = date('Y-m-d H:i:s');
+            $changes = array('id' => $file['id'], 'last_saved' => $now, 'file_status' => 1);
+            if ($status === 2) {
+                $newKey = bin2hex(random_bytes(16));
+                $updates = json_decode($file['version_keys'] ?? '', true);
+                if (!is_array($updates)) $updates = array();
+                $updates[] = array('version_key' => $newKey, 'modified' => $now, 'by' => $userId);
+                $version = count($updates);
+                $historyPath = $target . '-hist' . DS . $version;
+                if (!mkdir($historyPath, 0755, true)) return false;
+                $history = $historyPath;
+                $previous = $history . DS . 'prev.' . $file['file_type'];
+                if (!copy($staged, $previous) ||
+                    ($diff !== false && file_put_contents($history . DS . 'diff.zip', $diff) !== strlen($diff))) return false;
+                $historyData = $data['history']['changes'] ?? array();
+                $versions[] = array(
+                    'key' => $data['key'], 'version' => $version, 'changes' => $historyData,
+                    'serverVersion' => $data['history']['serverVersion'] ?? null,
+                    'created' => $historyData[0]['created'] ?? $now,
+                    'user' => array('id' => $historyData[0]['user']['id'] ?? $userId,
+                        'name' => $historyData[0]['user']['name'] ?? '', 'url' => $previous)
+                );
+                $changes += array('file_key' => $newKey, 'version_keys' => json_encode($updates, JSON_THROW_ON_ERROR),
+                    'versions' => json_encode($versions, JSON_THROW_ON_ERROR));
+            }
+            $replaced = rename($staged, $target);
+            if (!$replaced) return false;
+            $this->File->id = $file['id'];
+            $committed = (bool)$this->File->save(array('File' => $changes), array(
+                'validate' => false, 'fieldList' => array_keys($changes)
+            ));
+            return $committed;
+        } finally {
+            if (!$committed) {
+                if ($replaced && rename($backup, $target)) $backup = null;
+                if ($history) (new Folder($history))->delete();
+            }
+            if ($staged && is_file($staged)) unlink($staged);
+            if ($backup && is_file($backup) && (!$replaced || $committed)) unlink($backup);
+        }
     }
     public function save_custom_table_doc() {
         $named = $this->request->params['named'];

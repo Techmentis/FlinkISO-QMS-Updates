@@ -223,10 +223,20 @@ class ApprovalsController extends AppController {
     }
 
     public function action($id = null, $comments = null, $status = null) {
+        $id = $this->request->params['named']['id'];
+        $comments = $this->request->params['named']['comments'];
+        $approval = $this->Approval->find('first', array('recursive' => - 1, 'conditions' => array('Approval.id' => $id)));
+        if (!empty($approval['Approval']['approval_step_id'])) {
+            $this->loadModel('ApprovalStep');
+            $step = $this->ApprovalStep->find('first', array('recursive'=>-1, 'conditions'=>array(
+                'ApprovalStep.id'=>$approval['Approval']['approval_step_id'],
+                'ApprovalStep.company_id'=>$this->Session->read('User.company_id'),
+            )));
+            if (($step['ApprovalStep']['who_can_approve'] ?? '') === 'creator') {
+                throw new ForbiddenException(__('Use the approval panel for this step.'));
+            }
+        }
         if ($status == 1) {
-            $id = $this->request->params['named']['id'];
-            $comments = $this->request->params['named']['comments'];
-            $approval = $this->Approval->find('first', array('recursive' => - 1, 'conditions' => array('Approval.id' => $id)));
             // check if user can close this
             if ($this->Session->read('User.id') == $approval['Approval']['user_id']) {
                 $approval['Approval']['approver_comments'] = $comments;
@@ -286,9 +296,6 @@ class ApprovalsController extends AppController {
                 echo __("You are not authorized to make these changes");
             }
         } else {
-            $id = $this->request->params['named']['id'];
-            $comments = $this->request->params['named']['comments'];
-            $approval = $this->Approval->find('first', array('recursive' => - 1, 'conditions' => array('Approval.id' => $id)));
             // check if user can close this
             if ($this->Session->read('User.id') == $approval['Approval']['user_id']) {
                 $approval['Approval']['approver_comments'] = $comments;

@@ -1,3 +1,17 @@
+/* Keep generated record fields in order when unequal column heights wrap. */
+@media (min-width: 992px) {
+	.custom_form > div > form.form > .panel > .panel-body > .row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-start;
+	}
+
+	.custom_form > div > form.form > .panel > .panel-body > .row::before,
+	.custom_form > div > form.form > .panel > .panel-body > .row::after {
+		display: none;
+	}
+}
+
 /* add_default.ctp block 1 */
 .top-buttons{cursor: pointer; color: #ccc; margin:2px 6px; font-size:16px}
   	.top-buttons:hover{cursor: pointer; color: #000;}

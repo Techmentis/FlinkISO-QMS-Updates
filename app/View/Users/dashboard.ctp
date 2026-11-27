@@ -248,6 +248,7 @@ $pptarray = array('ppt','pptx');
                     <th><?php echo h(__('Record')); ?></th>
                     <th><?php echo h(__('From')); ?></th>
                     <th><?php echo h(__('Comments')); ?></th>
+                    <th><?php echo h(__('Current step')); ?></th>
                     <th width="90" class="text-right"></th>
                   </tr>
 
@@ -268,10 +269,11 @@ $pptarray = array('ppt','pptx');
                         </td>
                         <td><?php echo h($approval['From']['name']); ?>&nbsp;</td>
                         <td><?php echo h($approval['Approval']['display_comments']); ?>&nbsp;</td>
+                        <td><?php echo h($approval['Approval']['step_title']); ?></td>
                         <td class="text-right">
                           <?php
-                          if($approval['Approval']['approval_mode'] == 1 ){$action = 'edit';$aClass = "success";}
-                          else {$action = 'view';$aClass = "warning";}
+                          $action = $approval['Approval']['dashboard_action'];
+                          $aClass = $action === 'edit' ? 'success' : 'warning';
 
                           $names = '';
                           $names .= '/approval_id:'.$approval['Approval']['id'];
@@ -281,7 +283,8 @@ $pptarray = array('ppt','pptx');
                           echo $this->Form->create($approval['Approval']['controller_name'],array('controller'=>$approval['Approval']['controller_name'],'action'=>$action. '/'.$approval['Approval']['record'].$names));
                           echo $this->Form->hidden('Access.skip_access_check',array('default'=>1));
                           echo $this->Form->hidden('Access.allow_access_user',array('default'=>$this->Session->read('User.id')));
-                          echo $this->Form->submit($action,array('class'=>'btn btn-xs btn-'.$aClass.''));
+                          if ($action === 'view') echo $this->Form->hidden('Access.dashboard_approval_view', array('value' => 1));
+                          echo $this->Form->submit($action === 'view' ? __('View') : __('Edit'), array('class' => 'btn btn-xs btn-'.$aClass));
                           echo $this->Form->end();
                           ?>
                         </td>
@@ -312,7 +315,7 @@ $pptarray = array('ppt','pptx');
                     <th><?php echo h(__('Date/time')); ?></th>
                     <th><?php echo h(__('From')); ?></th>
                     <th><?php echo h(__('Comments')); ?></th>
-                    <!-- <th>Approval Status</th> -->
+                    <th><?php echo h(__('Current step')); ?></th>
                     <th width="90" class="text-right"></th>
                   </tr>
 
@@ -322,11 +325,10 @@ $pptarray = array('ppt','pptx');
                       <td><?php echo h($approvalComment['ApprovalComment']['created']); ?>&nbsp;</td>
                       <td><?php echo h($approvalComment['From']['name']); ?>&nbsp;</td>
                       <td><?php echo h($approvalComment['ApprovalComment']['comments']); ?>&nbsp;</td>
-                      <!-- <td><?php echo h($approvalComment['Approval']['approval_status']); ?>&nbsp;</td> -->
+                      <td><?php echo h($approvalComment['Approval']['step_title']); ?></td>
                       <td class="text-right">
                         <?php
-                        if($approvalComment['Approval']['approval_mode'] == 1 ){$action = 'edit';$aClass = "danger";}
-                        else {$action = 'view';$aClass = "danger";}
+                        $action = $approvalComment['Approval']['dashboard_action'];
                         
                         $names = '';
                         $names = '';
@@ -341,10 +343,11 @@ $pptarray = array('ppt','pptx');
                             $names .= '/custom_table_id:'.$approvalComment['ApprovalComment']['custom_table_id'];
                             // debug($approvalComment['Approval']['record']);
                             echo $this->Form->create($approvalComment['Approval']['controller_name'],array('controller'=>$approvalComment['Approval']['controller_name'],'action'=>$action.'/'.$approvalComment['Approval']['record'].$names,'id'=>false),array('class'=>'form-control'));
-                            echo $this->Form->hidden('Access.approval_mode',array('default'=>$approvalComment['Approval']['approval_mode']));
+                            echo $this->Form->hidden('Access.approval_mode', array('value' => $action === 'edit' ? 1 : 0));
                             echo $this->Form->hidden('Access.skip_access_check',array('default'=>1));
                             echo $this->Form->hidden('Access.allow_access_user',array('default'=>$this->Session->read('User.id')));
-                            echo $this->Form->submit($action,array('class'=>'btn btn-xs btn-'.$aClass.''));
+                            if ($action === 'view') echo $this->Form->hidden('Access.dashboard_approval_view', array('value' => 1));
+                            echo $this->Form->submit($action === 'view' ? __('View') : __('Edit'), array('class' => 'btn btn-xs btn-danger'));
                             echo $this->Form->end();
                             ?>
                           </td>

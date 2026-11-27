@@ -25,6 +25,7 @@
 										<th rowspan="2" width="80">#</th>
 										<th rowspan="2"><?php echo h(__('Title')); ?></th>
 										<th rowspan="2"><?php echo h(__('Comment')); ?></th>
+										<th rowspan="2"><?php echo h(__('Who can approve?')); ?></th>
 										<th colspan="7"><?php echo h(__('Send To')); ?></th>
 										<th colspan="2"><?php echo h(__('Settings')); ?></th>
 										<th colspan="2"><?php echo h(__('Ignore')); ?></th>							
@@ -52,6 +53,7 @@
 										<td><?php echo $this->Form->input('ApprovalStep.steps.'.$i.'.process_step',array('class'=>'form-control','label'=>false,'default'=>$i,'required'=>$required)) ?></td>
 										<td><?php echo $this->Form->input('ApprovalStep.steps.'.$i.'.title',array('class'=>'form-control','label'=>false,'default'=>'Step-'.$i,'required'=>$required)) ?></td>
 										<td><?php echo $this->Form->input('ApprovalStep.steps.'.$i.'.comments',array('rows'=>2, 'class'=>'form-control','label'=>false,'required'=>$required)) ?></td>
+										<td><?php echo $this->Form->input('ApprovalStep.steps.'.$i.'.who_can_approve', array('type'=>'select', 'label'=>false, 'class'=>'form-control', 'options'=>array('creator'=>__('Creator'), 'respondent'=>__('Respondent / Approvers')), 'value'=>'respondent')); ?></td>
 										
 										<td><?php echo $this->Form->input('ApprovalStep.steps.'.$i.'.send_to_reviwers',array('checkbox'=>'checkbox','label'=>false, 'checked'=>true, 
 										'onchange'=>'udpatecheck('.$i.',"reviewer",this);')) ?></td>										
@@ -78,7 +80,7 @@
 									
 								</tbody>
 								<footer>
-									<tr><td colspan="14" class="text-right"><?php echo $this->Html->link(__('Add'),'#',array('onClick'=>'addrows('.$i.')'))?></td></tr>
+									<tr><td colspan="15" class="text-right"><?php echo $this->Html->link(__('Add'),'#',array('onClick'=>'addrows('.$i.')'))?></td></tr>
 								</footer>
 							</table>
 						</div>
@@ -133,7 +135,7 @@
 		        $container.find('input[type="checkbox"]').prop('checked', false);
 
 		        // Reset all selects
-		        $container.find('select')
+		        $container.find('select').not('[name$="[who_can_approve]"]')
 		            .val('')
 		            .trigger('chosen:updated');
 
@@ -150,7 +152,7 @@
 		        $container.find('input[type="checkbox"]').prop('checked', false);
 
 		        // Reset ALL selects first
-		        $container.find('select')
+		        $container.find('select').not('[name$="[who_can_approve]"]')
 		            .not(el)
 		            .val('')
 		            .trigger('chosen:updated');

@@ -19,5 +19,6 @@
 </head>
 <body>
   <div class="modal-form-content"><?php echo $this->fetch('content'); ?></div>
+  <?php if (!empty($approvalStepRequiredFields)) echo $this->element('approval_step_required_fields'); ?>
 </body>
 </html>

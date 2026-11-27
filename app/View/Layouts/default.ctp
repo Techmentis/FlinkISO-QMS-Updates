@@ -90,6 +90,7 @@ echo $this->fetch('script');
 			<?php } ?>
 
 			<?php echo $this->fetch('content');?> 			
+			<?php if (!empty($approvalStepRequiredFields)) echo $this->element('approval_step_required_fields'); ?>
 			<div class="row"><div class="col-md-12"><div id="load_process"></div> </div></div>
 			<!-- Info boxes -->
 			<!-- /.row -->  
@@ -177,13 +178,26 @@ echo $this->fetch('script');
 
 });
 
+  function add_document_container_after_field_actions(t){
+		var container = '<div id="'+t.id+'_div_for_doc"></div>';
+		var linkedRecordPicker = $(t).closest('.linked-record-picker');
+
+		if(linkedRecordPicker.length){
+			linkedRecordPicker.after(container);
+		}else if($(t).next('div').length){
+			$(t).next('div').after(container);
+		}else{
+			$(t).after(container);
+		}
+  }
+
   function check_document(t){
   		var showdocs = $("#"+t.id).attr('showdocs');
 			var showdocs_mode = $("#"+t.id).attr('showdocs_mode');
 			var showdocs_copy = $("#"+t.id).attr('showdocs_copy');
 			if(showdocs == 1){
 				$('#'+t.id+'_div_for_doc').remove();
-				$(t).next('div').after('<div id="'+t.id+'_div_for_doc"></div>');
+				add_document_container_after_field_actions(t);
 
 				$('#'+t.id+'_div_for_doc').load("<?php echo Router::url('/', true); ?><?php echo $this->request->params['controller'] ?>/check_document/" + t.value + "/" + t.name +"/" + t.id + "/custom_table_id:<?php echo $this->request->params['named']['custom_table_id'];?>/record_id:<?php echo $this->request->params['pass'][0];?>/"+ $("#"+t.id).attr('model') + "/showdocs:" + showdocs + "/showdocs_mode:" + showdocs_mode + "/showdocs_copy:" + showdocs_copy );		
 			}
@@ -196,7 +210,7 @@ echo $this->fetch('script');
 			var showdocs_copy = $("#"+t.id).attr('showdocs_copy');
 			if(showdocs == 1){
 				$('#'+t.id+'_div_for_doc').remove();
-				$(t).next('div').after('<div id="'+t.id+'_div_for_doc"></div>');
+				add_document_container_after_field_actions(t);
 				$('#'+t.id+'_div_for_doc').load("<?php echo Router::url('/', true); ?><?php echo $this->request->params['controller'] ?>/check_document/" + t.value + "/" + t.name +"/" + t.id + "/custom_table_id:<?php echo $this->request->params['named']['custom_table_id'];?>/record_id:<?php echo $this->request->params['pass'][0];?>/"+ $("#"+t.id).attr('model') + "/showdocs:" + showdocs + "/showdocs_mode:" + showdocs_mode + "/showdocs_copy:" + showdocs_copy );		
 			}
   }
@@ -222,32 +236,8 @@ if($customTable){ ?>
 			
 		}
 	</script>
-<?php foreach(json_decode($customTable['CustomTable']['fields'],true) as $fields){  
-		if($fields['field_type'] == 5 && $fields['default_date_from'] != -1){ 
-			if($fields['default_date_from'] == "Today"){ ?>
-				<script type="text/javascript">	
-					$("#<?php echo Inflector::classify($customTable['CustomTable']['table_name']);?><?php echo Inflector::classify($fields['field_name']);?>").val("<?php echo date('Y-m-d');?>");
-				</script>
-			<?php }else{ ?>
-		
-			<script type="text/javascript">				
-				$("#<?php echo Inflector::classify($customTable['CustomTable']['table_name']);?><?php echo Inflector::classify($fields['default_date_from']);?>").on('change',function(){
-					$.ajax({
-						type: "POST",
-						dataType: "text",
-						data : {
-						  "linkedTos":<?php echo json_encode($fields);?>,
-						  "fromDate":$("#<?php echo Inflector::classify($customTable['CustomTable']['table_name']);?><?php echo Inflector::classify($fields['default_date_from']);?>").val()
-					  },
-					  url: "<?php echo Router::url('/', true); ?><?php echo $this->request->params['controller'] ?>/add_date_new/",
-					  success: function(data, result) {                                   
-							$("#<?php echo Inflector::classify($customTable['CustomTable']['table_name']);?><?php echo Inflector::classify($fields['field_name']);?>").val(data);
-						},                              
-				}); 
-				})
-			</script>
-		<?php } }
-	}
+<?php
+    echo $this->element('custom_field_date_defaults');
 }
 ?>
 

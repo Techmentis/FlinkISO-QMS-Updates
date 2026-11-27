@@ -80,27 +80,14 @@
                             $file_path = $qcDocument['QcDocument']['id'];
 
 
-                            // $file = $document_number.'-'.$file_name.'-'.$document_version.'.'.$file_type;
-                            $file = $document_number.'-'.$file_name.'-'.$document_version;
-                            $file = ltrim(rtrim($file));
-                            $file = str_replace('-', '_', $file);
-                            $file = ltrim(rtrim(strtolower($file)));
-                            $file = preg_replace('/[\@\.\;\" "-]+/', '_', $file);
-                            $file = preg_replace('/  */', '_', $file);
-                            $file = preg_replace('/\\s+/', '_', $file);        
-                            $file = preg_replace('/-*-/', '_', $file);
-                            $file = preg_replace('/_*_/', '_', $file);
-
-                            $file = $file.'.'.$file_type;
-                            
-                            if(file_exists(WWW_ROOT . DS . 'files' . DS . $this->Session->read('User.company_id') . DS . 'qc_documents' . DS . $file_path . DS . $file)){
+                            if (is_file(Configure::read('path') . DS . $file_path . DS . $currentDocumentFile)) {
                                 echo '<div class="col-md-12">'. $this->element('onlyoffice',array(
                                     'url'=>$url,
                                     'placeholderid'=>0,
                                     'panel_title'=>__('Document Viewer'),
                                     'mode'=>$mode,
                                     'path'=>$file_path,
-                                    'file'=>$file,
+                                    'file'=>$currentDocumentFile,
                                     'filetype'=>$file_type,
                                     'documentType'=>$documentType,
                                     'userid'=>$this->Session->read('User.id'),
@@ -118,7 +105,7 @@
                                     'docid'=> $qcDocument['QcDocument']['id']
                                 )) .'</div>';
                             }else{
-                                echo __("Something went wrong");
+                                echo h(__('The current document file could not be found.'));
                             } ?>
                         
                 </div>
@@ -261,7 +248,6 @@
     <?php 
     echo $this->Form->hidden('id',array('default'=>$qcDocument['QcDocument']['id']));
     echo $this->Form->hidden('cr_id',array('default'=>$record[$model]['id']));
-    echo $this->Form->hidden('replace_file',array('default'=>WWW_ROOT . DS . 'files' . DS . $this->Session->read('User.company_id') . DS . 'qc_documents' . DS . $qcDocument['QcDocument']['id'] . DS . $file));
     echo $this->Form->hidden('new_file_id',array('default'=>$fileEdit['File']['id']));
 
     ?>

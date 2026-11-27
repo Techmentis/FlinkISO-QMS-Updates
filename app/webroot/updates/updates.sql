@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS `approval_steps` (
   `comments` text,
   `approval_mode` int(11) DEFAULT '0' COMMENT '0=view-only, 1=edit',
   `approval_type` int(11) DEFAULT '0' COMMENT '0=all, 1=any',
+  `who_can_approve` varchar(16) NOT NULL DEFAULT 'respondent',
   `publish` tinyint(1) DEFAULT '1' COMMENT '0=Un 1=Pub',
   `record_status` tinyint(1) DEFAULT '0' COMMENT '0=Un-locked, 1=Locked',
   `status_user_id` varchar(36) DEFAULT NULL,
@@ -76,6 +77,19 @@ CREATE TABLE IF NOT EXISTS `approval_steps` (
   KEY `sr_no` (`sr_no`),
   KEY `approval_process_id` (`approval_process_id`)
 ) ENGINE=MyISAM DEFAULT CHARSET=utf8;
+
+-- Approval decision role for existing installations
+SET @add_approval_step_decider = IF(
+  (SELECT COUNT(*) FROM information_schema.COLUMNS
+   WHERE TABLE_SCHEMA = DATABASE()
+     AND TABLE_NAME = 'approval_steps'
+     AND COLUMN_NAME = 'who_can_approve') = 0,
+  'ALTER TABLE `approval_steps` ADD COLUMN `who_can_approve` varchar(16) NOT NULL DEFAULT ''respondent''',
+  'SELECT 1'
+);
+PREPARE add_approval_step_decider_statement FROM @add_approval_step_decider;
+EXECUTE add_approval_step_decider_statement;
+DEALLOCATE PREPARE add_approval_step_decider_statement;
 
 SET @add_approval_process_id = IF(
   (SELECT COUNT(*) FROM information_schema.COLUMNS

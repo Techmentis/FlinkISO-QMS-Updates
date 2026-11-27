@@ -95,13 +95,14 @@ class AppController  extends Controller {
         Configure::write("common_path", 'files' . DS . $this->Session->read('User.company_id') . DS . $this->request->controller);
         $ignore = array('install_updates', 'register','activate', 'send_otp', 'generate_invoice', 'renew', 'invoices', 'check_invoice_date', 'login', 'logout', 'forgot_password', 'reset_password', 'save_doc','onlyofficechk','save_template','save_rec_doc','save_custom_docs','save_file','get_password_change_remind','opt_check','json','xml','return_user_list');
 
-        if (empty($this->Session->read('User.id')) && !in_array($this->action, $ignore)) {
+        $approvalStatusEndpoint = $this->request->controller === 'approval_comments' && $this->action === 'next_step_status';
+        if (!$approvalStatusEndpoint && empty($this->Session->read('User.id')) && !in_array($this->action, $ignore)) {
             if($this->request->is('ajax'))echo __("Session expired. Please login again.");
             if($this->request->action != 'dashboard') $this->Session->setFlash(__('Login to continue.'));
             $this->redirect(array('controller' => 'users', 'action' => 'login'));
         }else{
             $ignore = array('install_updates', 'register','activate', 'send_otp', 'generate_invoice', 'renew', 'invoices', 'check_invoice_date', 'login', 'logout', 'forgot_password', 'reset_password', 'save_doc','onlyofficechk','save_template','save_rec_doc','save_custom_docs','save_file','get_password_change_remind','opt_check','json','xml','return_user_list');
-            if (empty($this->Session->read('User.id')) && !in_array($this->action, $ignore)) {
+            if (!$approvalStatusEndpoint && empty($this->Session->read('User.id')) && !in_array($this->action, $ignore)) {
                 try{
                     $this->loadModel('UserSession');
                     $this->UserSession->read(null,$this->Session->read('User.user_session_id'));
@@ -160,6 +161,10 @@ class AppController  extends Controller {
                         $actor = $this->_availability_actor($record, $config);
                         $this->set('liveChildTableRules', $childRules);
                         $this->set('availabilityWorkflowStep', $actor['approval_step_id']);
+                        if ($this->action === 'edit' && !empty($record['approval_step_id'])) {
+                            $this->set('approvalStepRequiredFields',
+                                $this->_approval_step_required_fields($config['fields'], $record['approval_step_id']));
+                        }
                         if($this->action === 'add'){
                             $this->set('restrictedAddFields', $this->_restricted_add_fields($config['fields']));
                         }
@@ -468,7 +473,8 @@ class AppController  extends Controller {
             }else{
                 $skip = array('approval_comments','approvals','standards','processes');
                 $ignore = array('install_updates', 'register','activate', 'send_otp', 'generate_invoice', 'renew', 'invoices', 'check_invoice_date','login', 'logout', 'forgot_password', 'reset_password', 'save_doc','access_denied','dashboard','dir_size','get_password_change_remind','last_updated_record','assigned_tasks','get_signatures','download_file','get_signature','save_signature','pull_signature_from_user_id','profile','upload','onlyofficechk', 'save_template',  'save_rec_doc','save_custom_docs','save_file', 'change_password','check_password_validation','check_duplicate','clean_table_names','jwtencode','get_directory_tree','updateaccess','opt_check','json','xml','return_user_list','org_chart');
-                if(!in_array($this->action,$ignore)){
+                $approvalStatusEndpoint = $this->request->controller === 'approval_comments' && $this->action === 'next_step_status';
+                if(!$approvalStatusEndpoint && !in_array($this->action,$ignore)){
                     // $this->Session->setFlash(__('Blocked Action: '. $this->request->action), 'default', array('class' => 'alert alert-danger'));
                     $this->_check_access();
                 }
@@ -4083,23 +4089,6 @@ class AppController  extends Controller {
     /** Child rows can also be deleted through their own generated controller. */
     protected function _guard_readonly_child_delete(){
         if($this->action !== 'delete' || empty($this->modelClass) || !isset($this->{$this->modelClass})) return;
-        $model = $this->{$this->modelClass};
-        if ($model->useTable === 'chd_annexure_i_change_control_child_1_v1s') {
-            $recordId = $this->request->params['pass'][0] ?? null;
-            $userId = $this->Session->read('User.id');
-            $companyId = $this->Session->read('User.company_id');
-            $owned = $recordId && $userId && $companyId && $model->find('count', array(
-                'recursive' => -1,
-                'conditions' => array(
-                    $model->alias . '.id' => $recordId,
-                    $model->alias . '.created_by' => $userId,
-                    $model->alias . '.company_id' => $companyId,
-                ),
-            ));
-            if (!$owned) {
-                throw new ForbiddenException(__('Only the creator can delete this department assessment.'));
-            }
-        }
         App::uses('TabAccessPolicy', 'Lib');
         $this->loadModel('CustomTable');
         $child = $this->CustomTable->find('first', array('recursive' => -1,
@@ -4149,6 +4138,37 @@ class AppController  extends Controller {
         if(in_array($child['CustomTable']['table_name'], $protected, true)){
             throw new ForbiddenException(__('Rows in a hidden or read-only form cannot be deleted.'));
         }
+    }
+
+    private function _physical_date_range_fields($fields) {
+        $physical = array();
+        foreach ((array)$fields as $field) {
+            if (($field['data_type'] ?? '') !== 'date-range' || empty($field['field_name'])) {
+                $physical[] = $field;
+                continue;
+            }
+            foreach (array('_start', '_end') as $suffix) {
+                $endpoint = $field;
+                $endpoint['field_name'] .= $suffix;
+                $endpoint['display_type'] = 0;
+                $endpoint['mandatory'] = 0;
+                $physical[] = $endpoint;
+            }
+        }
+        return $physical;
+    }
+
+    private function _approval_step_required_fields($fields, $stepId) {
+        $required = array();
+        foreach ($this->_physical_date_range_fields(TabAccessPolicy::decode($fields)) as $field) {
+            $name = $field['field_name'] ?? '';
+            if ($name === '' || empty($field['approval_step_required'])
+                || !in_array((int)($field['display_type'] ?? -1), array(0, 1, 2, 3, 4, 6), true)) continue;
+            $steps = TabAccessPolicy::decode($field['approval_step_required']);
+            if (!in_array($steps[$stepId] ?? null, array(1, '1', true), true)) continue;
+            $required[$name] = base64_decode($field['field_label'] ?? '', true) ?: Inflector::humanize($name);
+        }
+        return $required;
     }
 
     protected function _custom_record_save_redirect(){
@@ -5000,10 +5020,8 @@ class AppController  extends Controller {
 
     public function add_date_new($date = null){
         $this->autoRender = false;
-        $default_date_type = array('days','weeks','months','years');
-        $fromDate = date('Y-m-d',strtotime($this->request->data['fromDate']));
-        $newdate = date('Y-m-d',strtotime('+'.$this->request->data['linkedTos']['default_date_number'].' '.$default_date_type[$this->request->data['linkedTos']['default_date_type']].' ',strtotime($fromDate)));
-        return $newdate;
+        App::uses('CustomFieldDateDefault', 'Lib');
+        return CustomFieldDateDefault::calculate($this->request->data('fromDate'), (array)$this->request->data('linkedTos'));
     }
 
     public function _check_lock($id = null){
