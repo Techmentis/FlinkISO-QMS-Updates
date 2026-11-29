@@ -644,6 +644,10 @@ class UsersController extends AppController {
                         'User.publish',
                         'User.assigned_branches',
                         'User.last_activity',
+                        'User.last_login',
+                        'User.login_status',
+                        'User.agree',
+                        'User.division_id',
                         'User.company_id',
                         'Employee.id',
                         'Employee.name',
@@ -784,14 +788,13 @@ class UsersController extends AppController {
                         $this->User->save($data, false);
 
                         $this->Session->write('User.id', $user['User']['id']);
-                        $this->Session->write('User.employee_id', $user['Employee']['id']);
+                        $this->Session->write('User.employee_id', $user['User']['employee_id']);
                         $this->Session->write('User.branch_id', $user['User']['branch_id']);
                         $this->Session->write('User.department_id', $user['User']['department_id']);
-                        $this->Session->write('User.department', $user['DepartmentIds']['name']);
                         $this->Session->write('User.designation_id', $user['Employee']['designation_id']);
                         $this->Session->write('User.branch', $user['Branch']['name']);
                         $this->Session->write('User.department', $user['Department']['name']);
-                        $this->Session->write('User.name', $user['Employee']['name']);
+                        $this->Session->write('User.name', $user['Employee']['name'] ?: $user['User']['name']);
                         $this->Session->write('User.username', $user['User']['username']);
                         $this->Session->write('User.lastLogin', $user['User']['last_login']);
                         $this->Session->write('User.is_mr', $user['User']['is_mr']);
@@ -1055,7 +1058,7 @@ class UsersController extends AppController {
         $this->loadModel('QcDocument');
         $this->loadModel('Schedule');
         $this->CustomTable->virtualFields = array(
-            'qc_parent' => 'select `qc_documents`.`parent_document_id` from `   qc_documents` where `qc_documents`.`id` LIKE CustomTable.qc_document_id  LIMIT 1'
+            'qc_parent' => 'select `qc_documents`.`parent_document_id` from `qc_documents` where `qc_documents`.`id` LIKE CustomTable.qc_document_id  LIMIT 1'
         );
 
         // options
@@ -1526,327 +1529,301 @@ class UsersController extends AppController {
     public function _check_triggers(){
     }
 
-    public function register($downloadkey = NULL)
+    public function register()
     {
         $this->layout = 'login';
-        $usersExists = $this->User->find('count');
-        if($usersExists && $usersExists > 0){
-            $this->Session->setFlash(__('Already Registred.'));
-            $this->redirect(array('controller' => 'users', 'action' => 'dashboard'));
+        if ($this->User->find('count') > 0) {
+            return $this->redirect(array('action' => 'login'));
         }
 
-        $data = $this->request->params['pass'][0];
-        $data = base64_decode($data);
-        $this->request->data['User'] = json_decode($data,TRUE);
-        
-        if(!$this->request->data['User'] && $this->request->data['register']['email']){
-            
-            $curl = curl_init();
-            
-            $path = Configure::read('ApiPath') . 'on_premise_users/register/' . $this->request->data['register']['email'];
-            
-            curl_setopt_array($curl, array(
-              CURLOPT_URL => $path,
-              CURLOPT_RETURNTRANSFER => true,
-              CURLOPT_ENCODING => "",
-              CURLOPT_MAXREDIRS => 10,
-              CURLOPT_TIMEOUT => 30,
-              CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
-              CURLOPT_CUSTOMREQUEST => "GET",
-              CURLOPT_SSL_VERIFYHOST => 0,
-              CURLOPT_SSL_VERIFYPEER => 0,
-              CURLOPT_HTTPHEADER => array(
-              ),
-          ));
-
-            $response = curl_exec($curl);
-            $user = json_decode($response,true);
-            $user = json_decode($user['user'],true);
-            $err = curl_error($curl);
-            curl_close($curl);
-            
-            if($err){
-                CakeLog::write('debug',json_encode($err));                
-            }
-
-            if($response){
-                $response = json_decode($response,true);
-                if($response['user'] == false){
-                    $this->Session->setFlash(__('Email not registered.'));
-                    $this->redirect(array('controller'=>'users', 'action' => 'register'));
-                }                
-            }
+        $token = $this->Session->read('Registration.token');
+        if (!$token) {
+            $token = bin2hex(openssl_random_pseudo_bytes(32));
+            $this->Session->write('Registration.token', $token);
         }
-        
-        $this->request->data['User'] = $user;
-        
-        if ($this->request->data['User']) {
+        $this->set('registrationToken', $token);
 
-            //create Company
-            $description = '<p></p>';
-            
-            $welcomeMessage = '<p></p>';
-            
-            $company['Company']['name']                = $this->request->data['User']['OnPremiseUser']['company'];
-            $company['Company']['id']                  = $this->request->data['User']['OnPremiseUser']['id'];
-            $company['Company']['dir_name']            = $this->request->data['User']['OnPremiseUser']['company'];
-            $company['Company']['sample_data']         = 0;
-            $company['Company']['description']         = $description;
-            $company['Company']['welcome_message']     = $welcomeMessage;
-            $company['Company']['number_of_branches']  = 1;
-            $company['Company']['number_of_users']     = $this->request->data['User']['OnPremiseUser']['number_of_users'];
-            $company['Company']['timezone']            = $this->request->data['User']['OnPremiseUser']['timezone'];
-            $company['Company']['limit_login_attempt'] = 100;
-            $company['Company']['flinkiso_start_date'] = date('Y-m-d');
-            $company['Company']['flinkiso_end_date']   = date('Y-m-d',strtotime('+1 month'));
-            $company['Company']['publish']             = 1;
-            $company['Company']['soft_delete']         = 0;
-            $company['Company']['branchid']            = '0';
-            $company['Company']['departmentid']        = '0';
-            $company['Company']['created_by']          = '0';
-            $company['Company']['modified_by']         = '0';
-            $company['Company']['smtp_setup']          = '1';
-            $company['Company']['created']             = date('Y-m-d h:i:s');
-            $company['Company']['created']             = date('Y-m-d h:i:s');
-            $company['Company']['liscence_key']        = $this->request->data['User']['OnPremiseUser']['liscence_key_installed'];
+        if (!$this->request->is('post')) {
+            return;
+        }
+
+        $form = (array)Hash::get($this->request->data, 'register');
+        $submittedToken = Hash::get($form, 'token');
+        if (!is_string($submittedToken) || !hash_equals($token, $submittedToken)) {
+            throw new ForbiddenException(__('Reload the registration page and try again.'));
+        }
+
+        $email = Hash::get($form, 'email');
+        $password = Hash::get($form, 'password');
+        $confirmation = Hash::get($form, 'password_confirmation');
+        $department = Hash::get($form, 'department');
+        $designation = Hash::get($form, 'designation');
+        $department = is_string($department) ? trim($department) : '';
+        $designation = is_string($designation) ? trim($designation) : '';
+        $email = is_string($email) ? trim($email) : '';
+        unset($this->request->data['register']['password'], $this->request->data['register']['password_confirmation']);
+        if (strlen($email) > 240 || !Validation::email($email)) {
+            $this->Session->setFlash(__('Enter a valid email address.'));
+            return;
+        }
+        if (!is_string($password) || $password === '' || $password !== $confirmation) {
+            $this->Session->setFlash(__('Enter a password and confirm it.'));
+            return;
+        }
+        if ($department === '' || $designation === '' || mb_strlen($department, 'UTF-8') > 120
+            || mb_strlen($designation, 'UTF-8') > 120) {
+            $this->Session->setFlash(__('Enter a department and designation of up to 120 characters each.'));
+            return;
+        }
+
+        try {
+            $account = $this->_registrationAccount($email);
+            if (!$account) {
+                $this->Session->setFlash(__('This email address is not registered with FlinkISO.'));
+                return;
+            }
+            $created = $this->_registerFirstAdministrator($account, Security::hash($password, 'md5', true), $department, $designation);
+        } catch (Exception $exception) {
+            $this->Session->setFlash(get_class($exception) === 'RuntimeException'
+                ? $exception->getMessage()
+                : __('Registration could not be completed. Check the database and files directory, then try again.'));
+            return;
+        }
+
+        $this->Session->delete('Registration.token');
+        if ($created) {
+            $this->Session->setFlash(__('Account created. Sign in using your email address and the password you chose.'));
+        }
+        return $this->redirect(array('action' => 'login'));
+    }
+
+    protected function _registrationAccount($email)
+    {
+        if (!function_exists('curl_init')) {
+            throw new RuntimeException(__('Enable PHP cURL to look up your FlinkISO account.'));
+        }
+        $url = Configure::read('ApiPath') . 'on_premise_users/register/' . rawurlencode($email);
+        $curl = curl_init($url);
+        curl_setopt_array($curl, array(
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_TIMEOUT => 30
+        ));
+        $response = curl_exec($curl);
+        $status = curl_getinfo($curl, CURLINFO_HTTP_CODE);
+        curl_close($curl);
+
+        $payload = $response ? json_decode($response, true) : null;
+        if ($status !== 200 || !is_array($payload) || !array_key_exists('user', $payload)) {
+            throw new RuntimeException(__('The FlinkISO registration service is unavailable. Try again later.'));
+        }
+        if ($payload['user'] === false) {
+            return null;
+        }
+
+        $user = is_string($payload['user']) ? json_decode($payload['user'], true) : $payload['user'];
+        $account = Hash::get((array)$user, 'OnPremiseUser');
+        if (!is_array($account) ||
+            !is_string(Hash::get($account, 'id')) || !Validation::uuid($account['id']) ||
+            !is_string(Hash::get($account, 'company')) || trim($account['company']) === '' ||
+            !is_string(Hash::get($account, 'name')) || trim($account['name']) === '' ||
+            !is_string(Hash::get($account, 'email')) || strcasecmp(trim($account['email']), $email) !== 0) {
+            throw new RuntimeException(__('The FlinkISO registration service returned incomplete account details.'));
+        }
+        return $account;
+    }
+
+    protected function _registerFirstAdministrator(array $account, $passwordHash, $department, $designation)
+    {
+        $db = $this->User->getDataSource();
+        $lockName = "CONCAT('flinkiso-register:', SHA1(DATABASE()))";
+        $lock = $db->fetchRow("SELECT GET_LOCK($lockName, 5) AS acquired");
+        if (empty($lock[0]['acquired'])) {
+            throw new RuntimeException(__('Registration is in progress. Try again shortly.'));
+        }
+
+        $companyId = $account['id'];
+        $userId = CakeText::uuid();
+        $employeeId = CakeText::uuid();
+        $branchId = CakeText::uuid();
+        $files = WWW_ROOT . 'files' . DS;
+        $template = $files . 'dir_name_to_be_changed';
+        $companyFiles = $files . $companyId;
+        $moved = false;
+        $inTransaction = false;
+
+        try {
+            if ($this->User->find('count') > 0) {
+                return false;
+            }
+
             $this->loadModel('Company');
+            $this->loadModel('Branch');
+            $this->loadModel('Department');
+            $this->loadModel('Designation');
+            $this->loadModel('Employee');
+            $this->loadModel('CustomTable');
+            $this->loadModel('QcDocument');
+            if ($this->Company->find('count') > 0) {
+                throw new RuntimeException(__('First-time registration requires a fresh installation database.'));
+            }
+
+            // Registration must be able to roll back every database change.
+            $tables = array();
+            $models = array($this->User, $this->Company, $this->Branch, $this->Department, $this->Designation,
+                $this->Employee, $this->CustomTable, $this->QcDocument);
+            foreach ($models as $model) {
+                $tables[] = $db->value($db->fullTableName($model, false, false), 'string');
+            }
+            $engines = $db->fetchAll(
+                "SHOW TABLE STATUS WHERE Engine = 'InnoDB' AND Name IN (" . implode(', ', $tables) . ')',
+                false
+            );
+            if (count((array)$engines) !== count($tables)) {
+                throw new RuntimeException(__('Import the current installation schema into a fresh database before registering.'));
+            }
+
+            $inTransaction = $db->begin();
+            if (!$inTransaction) {
+                throw new RuntimeException(__('Could not begin registration in the database.'));
+            }
+
+            $ownership = array(
+                'company_id' => $companyId, 'created_by' => $userId, 'modified_by' => $userId,
+                'branchid' => $branchId, 'departmentid' => '0'
+            );
+            $company = $ownership + array(
+                'id' => $companyId, 'name' => trim($account['company']), 'dir_name' => $companyId,
+                'description' => '', 'number_of_branches' => 1, 'sample_data' => 0,
+                'flinkiso_start_date' => date('Y-m-d'),
+                'flinkiso_end_date' => date('Y-m-d', strtotime('+1 month')),
+                'timezone' => Hash::get($account, 'timezone'),
+                'liscence_key' => Hash::get($account, 'liscence_key_installed'),
+                'publish' => 1
+            );
+            // Bootstrap writes supply their audit fields before there is a signed-in user.
+            $options = array('validate' => false, 'callbacks' => false);
             $this->Company->create();
+            if (!$this->Company->save($company, $options)) {
+                throw new RuntimeException(__('Could not save the company.'));
+            }
 
-            //check if company exist
-            $companyFind = $this->Company->find('first', array(
-                'conditions' => array(
-                    'Company.name' => $this->request->data['User']['OnPremiseUser']['company']
-                ),
-                'recursive' => -1
+            $departmentId = $this->_registrationProfileId($this->Department, $department, $ownership, $options);
+            $ownership['departmentid'] = $departmentId;
+            $designationId = $this->_registrationProfileId($this->Designation, $designation, $ownership, $options);
+            $branch = $ownership + array(
+                'id' => $branchId, 'name' => 'Default', 'departments' => json_encode(array($departmentId)), 'publish' => 1
+            );
+            $this->Branch->create();
+            if (!$this->Branch->save($branch, $options)) {
+                throw new RuntimeException(__('Could not save the Default branch.'));
+            }
+
+            $name = trim($account['name']);
+            $email = trim($account['email']);
+            $employee = $ownership + array(
+                'id' => $employeeId, 'name' => mb_substr($name, 0, 50, 'UTF-8'),
+                'employee_number' => 'EMP-001', 'office_email' => $email,
+                'branch_id' => $branchId, 'department_id' => $departmentId, 'designation_id' => $designationId,
+                'joining_date' => date('Y-m-d'), 'employment_status' => 1,
+                'is_approver' => 1, 'publish' => 1
+            );
+            $now = date('Y-m-d H:i:s');
+            $user = $ownership + array(
+                'id' => $userId, 'employee_id' => $employeeId, 'branch_id' => $branchId, 'department_id' => $departmentId,
+                'name' => $name, 'username' => $email,
+                'password' => $passwordHash, 'password_token' => $this->User->generateToken(),
+                'is_mr' => 1, 'is_super_user' => 1, 'is_mt' => 1, 'is_view_all' => 1, 'is_approver' => 1,
+                'is_creator' => 1, 'is_publisher' => 1, 'status' => 1, 'publish' => 1,
+                'assigned_branches' => json_encode(array($branchId)), 'user_access' => $this->Ctrl->get_defaults(),
+                'last_login' => $now, 'last_activity' => $now, 'pwd_last_modified' => $now
+            );
+            $this->Employee->create();
+            if (!$this->Employee->save($employee, $options)) {
+                throw new RuntimeException(__('Could not save the first employee.'));
+            }
+
+            // First-time registration is the only privilege grant before an administrator exists.
+            $this->User->create();
+            if (!$this->User->save($user, $options)) {
+                throw new RuntimeException(__('Could not save the first administrator.'));
+            }
+
+            $admin = json_encode(array($userId));
+            $permissions = $ownership + array(
+                'branches' => '[]', 'departments' => '[]', 'designations' => '[]', 'editors' => $admin
+            );
+            $this->_setRegistrationMetadata($this->CustomTable, $permissions + array(
+                'users' => $admin, 'creators' => $admin, 'viewers' => $admin, 'approvers' => $admin,
+                'password' => $passwordHash, 'approved_by' => null, 'prepared_by' => null
             ));
-            if ($companyFind) {
-                $companyId = $companyFind['Company']['id'];
-                $alreadyExists = true;
-            } else {
-                if (($this->Company->save($company['Company'], false))) {
-                    $companyId     = $this->Company->id;
-                    $alreadyExists = false;
+            $this->_setRegistrationMetadata($this->QcDocument, $permissions + array(
+                'user_id' => $admin, 'approved_by' => null, 'prepared_by' => null, 'issued_by' => null,
+                'published_by' => null, 'issuing_authority_id' => null, 'reviewed_by' => null
+            ));
+
+            if (is_dir($template)) {
+                if (file_exists($companyFiles) || is_link($companyFiles) || !rename($template, $companyFiles)) {
+                    throw new RuntimeException(__('Could not rename the starter files directory to the company ID.'));
                 }
+                $moved = true;
+            } elseif (!is_dir($companyFiles) || is_link($companyFiles)) {
+                // The same account ID can resume if a previous request stopped after the rename.
+                throw new RuntimeException(__('The starter files directory is missing.'));
             }
-            
-            if ($companyId != null) {
-                $branch_name                      = $this->request->data['User']['Customer']['city'] ? $this->request->data['User']['Customer']['city'] : 'Default';
-                $branch['Branch']['name']         = $branch_name;
-                $branch['Branch']['publish']      = 1;
-                $branch['Branch']['soft_delete']  = 0;
-                $branch['Branch']['branchid']     = '0';
-                $branch['Branch']['departmentid'] = '0';
-                $branch['Branch']['created_by']   = '0';
-                $branch['Branch']['modified_by']  = '0';
-                $branch['Branch']['created']      = date('Y-m-d h:i:s');
-                $branch['Branch']['created']      = date('Y-m-d h:i:s');
-                $this->loadModel('Branch');
-                
-                $findBranch = $this->Branch->find('first', array(
-                    'conditions' => array(
-                        'Branch.name' => $branch_name,
-                        'Branch.company_id' => $companyId
-                    )
-                ));
-                if ($findBranch) {
-                    $branchId = $findBranch['Branch']['id'];
-                } else {
-                    $this->Branch->create();
-                    if ($this->Branch->save($branch, false)) {
-                        $branchId = $this->Branch->id;
-                    }else{
-                        $this->Session->setFlash(__('Branch could not be saved.'));
-                        $this->redirect(array('controller'=>'users', 'action' => 'register'));
+
+            if (!$db->commit()) {
+                throw new RuntimeException(__('Could not commit first-time registration.'));
+            }
+            $inTransaction = false;
+            return true;
+        } finally {
+            try {
+                if ($inTransaction) {
+                    $db->rollback();
+                    if ($moved && !rename($companyFiles, $template)) {
+                        CakeLog::write('error', 'Unable to restore the starter files directory after registration failed.');
                     }
                 }
-
-                if ($branchId != null) {                    
-                    $departmentId = "40b70fe1-16c9-46b1-b74b-2581c08f2541";
-                    $designationId = "3c69efec-678e-4998-a8f3-18aaffed2be9";
-                    
-                    $this->loadModel('Employee');
-                    $employeeCount = $this->Employee->find('count', array(
-                        'conditions' => array(
-                            'Employee.company_id' => $companyId
-                        )
-                    ));
-                    
-                    
-                    $employee['Employee']['name']               = $this->request->data['User']['OnPremiseUser']['name'];
-                    $employee['Employee']['employee_number']    = substr(strtoupper($this->request->data['User']['OnPremiseUser']['company']), 0, 3) . '00' . ($employeeCount + 1);
-                    $employee['Employee']['department_id']      = $departmentId;
-                    $employee['Employee']['branch_id']          = $branchId;
-                    $employee['Employee']['designation_id']     = $designationId;
-                    $employee['Employee']['company_id']         = $companyId;
-                    $employee['Employee']['joining_date']       = date('Y-m-d');
-                    $employee['Employee']['publish']            = 1;
-                    $employee['Employee']['soft_delete']        = 0;
-                    $employee['Employee']['personal_telephone'] = $this->request->data['User']['OnPremiseUser']['phone'];
-                    $employee['Employee']['office_telephone']   = $this->request->data['User']['OnPremiseUser']['phone'];
-                    $employee['Employee']['mobile']             = $this->request->data['User']['OnPremiseUser']['phone'];
-                    $employee['Employee']['personal_email']     = $this->request->data['User']['OnPremiseUser']['email'];
-                    $employee['Employee']['office_email']       = $this->request->data['User']['OnPremiseUser']['email'];
-                    $employee['Employee']['branchid']           = '0';
-                    $employee['Employee']['departmentid']       = '0';
-                    $employee['Employee']['created_by']         = '0';
-                    $employee['Employee']['modified_by']        = '0';
-                    $employee['Employee']['created']            = date('Y-m-d h:i:s');
-                    $employee['Employee']['created']            = date('Y-m-d h:i:s');
-                    
-                    $employee['Employee']['system_table_id']          = '5297b2e7-959c-4892-b073-2d8f0a000005';
-                    $employee['Employee']['master_list_of_format_id'] = '523ab4b6-cf7c-4de5-918b-6f22c6c3268c';
-                    
-
-                    $this->Employee->create();
-                    if ($this->Employee->save($employee, false)) {
-                        
-                        //create User
-                        $encrypt                                  = $this->User->generateToken();
-                        $user['User']['employee_id']              = $this->Employee->id;
-                        $user['User']['company_id']               = $companyId;
-                        $user['User']['name']                     = $this->request->data['User']['OnPremiseUser']['name'];
-                        $user['User']['username']                 = $this->request->data['User']['OnPremiseUser']['email'];
-                        $user['User']['password']                 = Security::hash($this->request->data['User']['OnPremiseUser']['email'], 'md5', true);
-                        $user['User']['is_mr']                    = true;
-                        $user['User']['is_mt']                    = true;
-                        $user['User']['is_view_all']              = true;
-                        $user['User']['is_approver']              = true;
-                        $user['User']['status']                   = 1;
-                        $user['User']['agree']                    = 0;
-                        $user['User']['department_id']            = $departmentId;
-                        $user['User']['branch_id']                = $branchId;
-                        $user['User']['publish']                  = 1;
-                        $user['User']['soft_delete']              = 0;
-                        $user['User']['master_list_of_format_id'] = '523ae34c-bcc0-4c7d-b7aa-75cec6c3268c';
-                        $user['User']['system_table_id']          = '5297b2e7-0a9c-46e3-96a6-2d8f0a000005';
-                        $user['User']['allow_multiple_login']     = 1;
-                        $user['User']['password_token']           = $encrypt;
-                        $user['User']['branchid']                 = $branchId;
-                        $user['User']['departmentid']             = $departmentId;;
-                        $user['User']['created_by']               = '0';
-                        $user['User']['modified_by']              = '0';
-                        $user['User']['created']                  = date('Y-m-d h:i:s');
-                        $user['User']['created']                  = date('Y-m-d h:i:s');
-                        $user['User']['last_login']               = date('Y-m-d H:i:s');
-                        $user['User']['last_activity']            = date('Y-m-d H:i:s');
-                        $user['User']['copy_acl_from']            = '';
-                        $user['User']['user_access']              = $this->Ctrl->get_defaults();
-                        $this->User->create();
-                        
-                        
-                        if ($this->User->save($user, false)) {
-                            
-                            
-                            
-                            $data                              = null;
-                            $data['Employee']['id']            = $this->Employee->id;
-                            $data['Employee']['branch_id']     = $branchId;
-                            $data['Employee']['department_id'] = $departmentId;
-                            $data['Employee']['created_by']    = $this->User->id;
-                            $data['Employee']['company_id']    = $companyId;
-                            $this->Employee->save($data, false);
-                            
-                            $data = null;
-                            
-                            $data['Branch']['id']         = $branchId;
-                            $data['Branch']['branchid']   = $branchId;
-                            $data['Branch']['created_by'] = $this->User->id;
-                            $data['Branch']['company_id'] = $companyId;
-                            $this->Branch->save($data, false);
-                            
-                            $data                       = null;
-                            $data['User']['id']         = $this->User->id;
-                            $data['User']['created_by'] = $this->User->id;
-                            $data['User']['company_id'] = $companyId;
-                            $this->User->save($data, false);
-                            
-                            $data                          = null;
-                            $data['Company']['id']         = $companyId;
-                            $data['Company']['created_by'] = $this->User->id;
-                            $data['Company']['company_id'] = $companyId;
-                            $data['Company']['flinkiso_start_date'] = date('Y-m-d');
-                            $data['Company']['flinkiso_end_date']   = date('Y-m-d',strtotime('1 month'));
-                            $this->Company->save($data['Company'], false);
-
-                            $EmailConfig = null;
-                            
-                            // curl_close($ch);
-                            
-                            if ($ret) {
-                                $data                           = null;
-                                $data['Employee']['id']         = $this->Employee->id;
-                                $data['Employee']['registered'] = 1;
-                                $this->Employee->save($data, false);
-                            }
-                            
-                            $this->_update_sql($companyId);
-                            if ($this->request->data['User']['sample_data'] == 1) {
-                                $this->insert_sample_data();
-                                $this->_update_sql($companyId);
-                            }
-                            
-                            $this->Session->setFlash(__('Account created successfully. Your email address is your username and password.'));
-                            file_put_contents(APP . 'Config/installed.txt', date('Y-m-d, H:i:s'));
-                            unlink(APP . 'Config/installed_db.txt');
-
-
-                            // reset all custom table ownership to new user
-                            $this->loadModel('CustomTable');
-                            $customTables = $this->CustomTable->find('all',array('recursive'=>-1));
-                            foreach($customTables as $customTable ){
-                                $customTable['CustomTable']['created_by'] = $this->User->id;
-                                $customTable['CustomTable']['password'] = Security::hash($this->request->data['User']['OnPremiseUser']['email'], 'md5', true);
-                                $this->CustomTable->create();
-                                $this->CustomTable->save($customTable,false);
-                            }
-
-                            // $this->set('url',$this->request->data['User']['dir_name']);     
-                            $this->_rewrite_permissions($this->User->id,$this->Employee->id,$companyId,$branchId,$departmentId,$designationId);
-                            $this->redirect(array('action' => 'login'));
-                            
-                        } else {
-                            $this->Session->setFlash(__('Failed to create account. Error while creating user'), 'default', array(
-                                'class' => 'alert-danger'
-                            ));
-                            $this->redirect(array(
-                                'action' => 'register'
-                            ));
-                        }
-                    } else {
-                        $this->Session->setFlash(__('Failed to create account. Error while creating employee'), 'default', array(
-                            'class' => 'alert-danger'
-                        ));
-                        $this->redirect(array(
-                            'action' => 'register'
-                        ));
-                    }
-                } else {
-                    $this->Session->setFlash(__('Failed to create account. Error while creating branch'), 'default', array(
-                        'class' => 'alert-danger'
-                    ));
-                    $this->redirect(array(
-                        'action' => 'register'
-                    ));
-                }
-            } else {
-                $this->Session->setFlash(__('Failed to create account. Error while creating company'), 'default', array(
-                    'class' => 'alert-danger'
-                ));
-                $this->redirect(array(
-                    'action' => 'register'
-                ));
+            } finally {
+                $db->fetchRow("SELECT RELEASE_LOCK($lockName)");
             }
-            
-        } else{
-            if($this->action != 'register') $this->Session->setFlash(__('Incorrect user.'), 'default', array('class' => 'alert-danger'));
         }
     }
 
+    protected function _registrationProfileId(Model $model, $name, array $ownership, array $options)
+    {
+        $alias = $model->alias;
+        $existing = $model->find('first', array(
+            'conditions' => array($alias . '.name' => $name),
+            'fields' => array($alias . '.id', $alias . '.publish', $alias . '.soft_delete'),
+            'recursive' => -1
+        ));
+        if ($existing) {
+            if (empty($existing[$alias]['publish']) || !empty($existing[$alias]['soft_delete'])) {
+                throw new RuntimeException(__('A department or designation with that name is inactive. Enter a different name.'));
+            }
+            return $existing[$alias]['id'];
+        }
 
-    public function _update_sql($companyId = null)
-    {        
-        
-    }    
+        $model->create();
+        if (!$model->save($ownership + array('name' => $name, 'publish' => 1), $options)) {
+            throw new RuntimeException(__('Could not save the department or designation.'));
+        }
+        return $model->id;
+    }
+
+    protected function _setRegistrationMetadata(Model $model, array $fields)
+    {
+        $db = $model->getDataSource();
+        $updates = array();
+        foreach ($fields as $field => $value) {
+            $updates[$model->alias . '.' . $field] = $db->value($value, 'string');
+        }
+        if (!$model->updateAll($updates, true)) {
+            throw new RuntimeException(__('Could not initialize starter forms and documents.'));
+        }
+    }
 
     public function _check_updates(){
         try {
@@ -2047,80 +2024,4 @@ class UsersController extends AppController {
         }
     }
 
-    public function _rewrite_doc_table_permissions($user_id = null ,$employee_id = null,$company_id = null,$branch_id = null,$department_id = null,$designation_id = null){
-        $this->loadModel('QcDocument');
-        $qcDocuments = $this->QcDocument->find('all',array('recursive'=>-1));
-        foreach($qcDocuments as $qcDocument){
-            $qcDocument['QcDocument']['created_by'] = $user_id;
-            $qcDocument['QcDocument']['prepared_by'] = $employee_id;
-            $qcDocument['QcDocument']['approved_by'] = $employee_id;
-            $qcDocument['QcDocument']['issued_by'] = $employee_id;
-            $qcDocument['QcDocument']['branches'] = json_encode(array($branch_id));
-            $qcDocument['QcDocument']['departments'] = json_encode(array($department_id));
-            $qcDocument['QcDocument']['designations'] = json_encode(array($designation_id));
-            $qcDocument['QcDocument']['editors'] = json_encode(array($user_id));
-            $qcDocument['QcDocument']['user_id'] = json_encode(array($user_id));
-            $this->QcDocument->create();
-            $this->QcDocument->save($qcDocument,false);
-        }
-
-        $this->loadModel('CustomTable');
-        $customTables = $this->CustomTable->find('all',array('recursive'=>-1));
-        foreach($customTables as $customTable){
-            $customTable['CustomTable']['users'] = json_encode(array($user_id));
-            $customTable['CustomTable']['creators'] = json_encode(array($user_id));
-            $customTable['CustomTable']['created_by'] = json_encode(array($user_id));
-            $customTable['CustomTable']['editors'] = json_encode(array($user_id));
-            $customTable['CustomTable']['viewers'] = json_encode(array($user_id));
-            $customTable['CustomTable']['approvers'] = json_encode(array($user_id));
-            $customTable['CustomTable']['password'] = Security::hash($this->Session->read('User.username'), 'md5', true);
-            $this->CustomTable->create();
-            $this->CustomTable->save($customTable,false);
-        }
-        return true;
-
-    }
-
-    public function _rewrite_permissions($user_id = null ,$employee_id = null,$company_id = null,$branch_id = null,$department_id = null,$designation_id = null){
-        $this->_rewrite_doc_table_permissions($user_id,$employee_id,$company_id,$branch_id,$department_id);
-        $controllers = array();
-        $aCtrlClasses = App::objects('controller');
-        $skip = array('AppController', 'ApprovalsController', 'ApprovalCommentsController', 'UserSessionsController','BillingController','PieChartPanelsController','TrainingsController');
-        foreach ($aCtrlClasses as $controller) {
-            if (!in_array($controller, $skip)) {
-                $controller = str_replace('Controller', '', $controller);
-                $model = Inflector::classify($controller);
-                if($this->loadModel($model)){
-                    $allrecords = $this->$model->find('all',array('recursive'=>-1));
-                    if($allrecords){
-                        foreach($allrecords as $record){
-                            $this->$model->create();
-                            $record[$model]['branchid'] = $branch_id;
-                            $record[$model]['departmentid'] = $department_id;
-                            $record[$model]['created_by'] = $user_id;
-                            $record[$model]['created'] = date('Y-m-d H:i:s');
-                            $record[$model]['modified'] = date('Y-m-d H:i:s');
-
-                            // for qc docs
-                            $record[$model]['branches'] = json_encode(array($branch_id));
-                            $record[$model]['departments'] = json_encode(array($department_id));
-                            $record[$model]['designations'] = json_encode(array($designation_id));
-                            $record[$model]['editors'] = json_encode(array($user_id));
-                            $record[$model]['user_id'] = json_encode(array($user_id));
-
-                            // for tables
-                            $record[$model]['users'] = json_encode(array($user_id));
-                            $record[$model]['creators'] = json_encode(array($user_id));
-                            $record[$model]['editors'] = json_encode(array($user_id));
-                            $record[$model]['viewers'] = json_encode(array($user_id));
-                            $record[$model]['approvers'] = json_encode(array($user_id));
-                          
-                            $this->$model->save($record,false);
-                        }
-                    }
-                }               
-            }
-        }        
-        return true;
-    }
 }
