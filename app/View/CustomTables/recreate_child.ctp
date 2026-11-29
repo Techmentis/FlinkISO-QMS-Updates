@@ -235,6 +235,7 @@
 					</div>
 					<?php echo $this->Html->image('indicator.gif', array('id' => 'submit-indicator')); ?>
 					<?php echo $this->Form->end(); ?>
+					<?php echo $this->fetch('formBuilderCheckout'); ?>
                 <?php
                 echo $this->Form->create('CustomTable', array(
                     'url' => array('action' => 'close_recreate', $this->request->params['pass'][0]),

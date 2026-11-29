@@ -261,6 +261,7 @@
 				<div class=""><?php echo $this->Form->submit(__('Submit'), array('div' => false, 'class' => 'btn btn-primary btn-success pull-right','id'=>'submit_id')); ?></div>
 				<?php echo $this->Html->image('indicator.gif', array('id' => 'submit-indicator')); ?>
 				<?php echo $this->Form->end(); ?>
+				<?php echo $this->fetch('formBuilderCheckout'); ?>
 
 				<?php echo $this->Js->writeBuffer();?>
 			</div>

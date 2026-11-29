@@ -123,6 +123,7 @@
 				</div>
 				<?php echo $this->Html->image('indicator.gif', array('id' => 'submit-indicator')); ?>
 				<?php echo $this->Form->end(); ?>
+				<?php echo $this->fetch('formBuilderCheckout'); ?>
 
 				<?php echo $this->Js->writeBuffer();?>
 			</div>
