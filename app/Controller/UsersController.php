@@ -1541,6 +1541,19 @@ class UsersController extends AppController {
             $token = bin2hex(openssl_random_pseudo_bytes(32));
             $this->Session->write('Registration.token', $token);
         }
+        $this->loadModel('Department');
+        $this->loadModel('Designation');
+        $departments = $this->Department->find('list', array(
+            'conditions' => array('Department.publish' => 1, 'Department.soft_delete' => 0),
+            'order' => array('Department.name' => 'ASC'),
+            'recursive' => -1
+        ));
+        $designations = $this->Designation->find('list', array(
+            'conditions' => array('Designation.publish' => 1, 'Designation.soft_delete' => 0),
+            'order' => array('Designation.name' => 'ASC'),
+            'recursive' => -1
+        ));
+        $this->set(compact('departments', 'designations'));
         $this->set('registrationToken', $token);
 
         if (!$this->request->is('post')) {
@@ -1556,10 +1569,8 @@ class UsersController extends AppController {
         $email = Hash::get($form, 'email');
         $password = Hash::get($form, 'password');
         $confirmation = Hash::get($form, 'password_confirmation');
-        $department = Hash::get($form, 'department');
-        $designation = Hash::get($form, 'designation');
-        $department = is_string($department) ? trim($department) : '';
-        $designation = is_string($designation) ? trim($designation) : '';
+        $departmentId = Hash::get($form, 'department_id');
+        $designationId = Hash::get($form, 'designation_id');
         $email = is_string($email) ? trim($email) : '';
         unset($this->request->data['register']['password'], $this->request->data['register']['password_confirmation']);
         if (strlen($email) > 240 || !Validation::email($email)) {
@@ -1570,9 +1581,9 @@ class UsersController extends AppController {
             $this->Session->setFlash(__('Enter a password and confirm it.'));
             return;
         }
-        if ($department === '' || $designation === '' || mb_strlen($department, 'UTF-8') > 120
-            || mb_strlen($designation, 'UTF-8') > 120) {
-            $this->Session->setFlash(__('Enter a department and designation of up to 120 characters each.'));
+        if (!is_string($departmentId) || !Validation::uuid($departmentId) || !isset($departments[$departmentId])
+            || !is_string($designationId) || !Validation::uuid($designationId) || !isset($designations[$designationId])) {
+            $this->Session->setFlash(__('Select an available department and designation.'));
             return;
         }
 
@@ -1582,7 +1593,7 @@ class UsersController extends AppController {
                 $this->Session->setFlash(__('This email address is not registered with FlinkISO.'));
                 return;
             }
-            $created = $this->_registerFirstAdministrator($account, Security::hash($password, 'md5', true), $department, $designation);
+            $created = $this->_registerFirstAdministrator($account, Security::hash($password, 'md5', true), $departmentId, $designationId);
         } catch (Exception $exception) {
             $this->Session->setFlash(get_class($exception) === 'RuntimeException'
                 ? $exception->getMessage()
@@ -1633,7 +1644,7 @@ class UsersController extends AppController {
         return $account;
     }
 
-    protected function _registerFirstAdministrator(array $account, $passwordHash, $department, $designation)
+    protected function _registerFirstAdministrator(array $account, $passwordHash, $departmentId, $designationId)
     {
         $db = $this->User->getDataSource();
         $lockName = "CONCAT('flinkiso-register:', SHA1(DATABASE()))";
@@ -1645,7 +1656,6 @@ class UsersController extends AppController {
         $companyId = $account['id'];
         $userId = CakeText::uuid();
         $employeeId = CakeText::uuid();
-        $branchId = CakeText::uuid();
         $files = WWW_ROOT . 'files' . DS;
         $template = $files . 'dir_name_to_be_changed';
         $companyFiles = $files . $companyId;
@@ -1659,8 +1669,6 @@ class UsersController extends AppController {
 
             $this->loadModel('Company');
             $this->loadModel('Branch');
-            $this->loadModel('Department');
-            $this->loadModel('Designation');
             $this->loadModel('Employee');
             $this->loadModel('CustomTable');
             $this->loadModel('QcDocument');
@@ -1670,8 +1678,8 @@ class UsersController extends AppController {
 
             // Registration must be able to roll back every database change.
             $tables = array();
-            $models = array($this->User, $this->Company, $this->Branch, $this->Department, $this->Designation,
-                $this->Employee, $this->CustomTable, $this->QcDocument);
+            $models = array($this->User, $this->Company, $this->Branch, $this->Employee,
+                $this->CustomTable, $this->QcDocument);
             foreach ($models as $model) {
                 $tables[] = $db->value($db->fullTableName($model, false, false), 'string');
             }
@@ -1690,7 +1698,7 @@ class UsersController extends AppController {
 
             $ownership = array(
                 'company_id' => $companyId, 'created_by' => $userId, 'modified_by' => $userId,
-                'branchid' => $branchId, 'departmentid' => '0'
+                'branchid' => '0', 'departmentid' => $departmentId
             );
             $company = $ownership + array(
                 'id' => $companyId, 'name' => trim($account['company']), 'dir_name' => $companyId,
@@ -1708,16 +1716,15 @@ class UsersController extends AppController {
                 throw new RuntimeException(__('Could not save the company.'));
             }
 
-            $departmentId = $this->_registrationProfileId($this->Department, $department, $ownership, $options);
-            $ownership['departmentid'] = $departmentId;
-            $designationId = $this->_registrationProfileId($this->Designation, $designation, $ownership, $options);
             $branch = $ownership + array(
-                'id' => $branchId, 'name' => 'Default', 'departments' => json_encode(array($departmentId)), 'publish' => 1
+                'name' => 'Default', 'departments' => json_encode(array($departmentId)), 'publish' => 1
             );
             $this->Branch->create();
             if (!$this->Branch->save($branch, $options)) {
                 throw new RuntimeException(__('Could not save the Default branch.'));
             }
+            $branchId = $this->Branch->id;
+            $ownership['branchid'] = $branchId;
 
             $name = trim($account['name']);
             $email = trim($account['email']);
@@ -1789,28 +1796,6 @@ class UsersController extends AppController {
                 $db->fetchRow("SELECT RELEASE_LOCK($lockName)");
             }
         }
-    }
-
-    protected function _registrationProfileId(Model $model, $name, array $ownership, array $options)
-    {
-        $alias = $model->alias;
-        $existing = $model->find('first', array(
-            'conditions' => array($alias . '.name' => $name),
-            'fields' => array($alias . '.id', $alias . '.publish', $alias . '.soft_delete'),
-            'recursive' => -1
-        ));
-        if ($existing) {
-            if (empty($existing[$alias]['publish']) || !empty($existing[$alias]['soft_delete'])) {
-                throw new RuntimeException(__('A department or designation with that name is inactive. Enter a different name.'));
-            }
-            return $existing[$alias]['id'];
-        }
-
-        $model->create();
-        if (!$model->save($ownership + array('name' => $name, 'publish' => 1), $options)) {
-            throw new RuntimeException(__('Could not save the department or designation.'));
-        }
-        return $model->id;
     }
 
     protected function _setRegistrationMetadata(Model $model, array $fields)
