@@ -1,5 +1,6 @@
 <?php
 App::uses('AppController', 'Controller');
+App::uses('CakeText', 'Utility');
 /**
  * PdfTemplatees Controller
  *
@@ -57,274 +58,197 @@ public function index() {
 }
 
 public function add($custom_table_id = null,$qc_document_id = null){
-    $headerFile = Configure::read('files') . DS . 'pdf_template' . DS . 'header/template.docx';
-    if(file_exists($headerFile)){
-        $this->set('headerFileExists',true);
-    }else{
-        $this->set('headerFileExists',false);
+    $customTables = $this->PdfTemplate->CustomTable->find('list', array(
+        'conditions' => array('CustomTable.publish' => 1, 'CustomTable.soft_delete' => 0)
+    ));
+    $isPost = $this->request->is('post');
+    $header = $custom_table_id === 'HeaderTemplate';
+    if ($isPost && !$header && !empty($this->request->data['PdfTemplate']['custom_table_id'])) {
+        $custom_table_id = $this->request->data['PdfTemplate']['custom_table_id'];
     }
-    if ($this->request->is('post')) {
-        $path = Configure::read('files') . DS . 'pdf_template' . DS . $this->request['data']['PdfTemplate']['custom_table_id'] ;
-        if(file_exists($path . DS . 'template.docx') && $this->request['data']['PdfTemplate']['custom_table_id']){
+    if (!$header && (!is_string($custom_table_id) || !isset($customTables[$custom_table_id]))) {
+        $custom_table_id = null;
+    }
 
-            $pdf_template_folder = new Folder();
-            $pdf_template_folder->create($path,0777);
-            $url = Router::url('/', true) . 'files/'.$this->Session->read('User.company_id').'/pdf_template/' . $this->request['data']['PdfTemplate']['custom_table_id'] .'/template.docx' ;
-            
-            $html = $this->_convert_to_html($url,'docx','html',null,'Template',$this->request['data']['PdfTemplate']['custom_table_id'],$this->Session->read('User.company_id'));
-            $html = str_replace('&quot;','"',$html);
-            if($this->request->data['PdfTemplate']['html_cleanup'] == 0){
-                $html = $this->_html_cleanup($html);
-            }
-            
-            $this->request->data['PdfTemplate']['template'] = $html;
-            $this->request->data['PdfTemplate']['child_table_fields'] = json_encode($this->request->data['PdfTemplate']['child_table_fields']);
-            $this->PdfTemplate->create();
-            if($this->PdfTemplate->save($this->request->data,false)){
-                // move this new pdftemplate id and delete these files
-                $from = new Folder($path);
-                $new = Configure::read('files') . DS . 'pdf_template' . DS . $this->PdfTemplate->id;
-                $new_folder = new Folder();
-                $new_folder->create($new,0777);
-                $from->copy($new);
-                $templateFile = Configure::read('files') . DS .'pdf_template' . DS . $this->PdfTemplate->id . DS . 'template.html';
-                $filetoread = new File($templateFile);
-                $html = $filetoread->read();
-                $filetoread->close();
-                $output = preg_replace('/(<[^>]+) style=".*?"/i', '$1', $html);
-                $output = preg_replace('/cellspacing=".*?"/i', ' cellspacing="1"', $output);
-                $output = preg_replace('/cellpadding=".*?"/i', ' cellpadding="3"', $output);
-                $output = preg_replace('/border=".*?"/i', ' border="1"', $output);
-                $output = str_replace('<span>', '', $output);
-                $output = str_replace('</span>', '', $output);
-                $output = str_replace('<td width="', '<td alt="', $output);
-                $style = '<style>table{width:100%;}</style>';
-                $output = str_replace('</head>',$style.'</head>',$output);
-                $output = str_replace('&quot;','"',$output);
-                $filetoread->write($output);
-                $from->delete($path);
-                $this->Session->setFlash(__('Template Created', true), 'default', array('class' => 'alert-success'));
-                $this->redirect(array('action' => 'edit',$this->PdfTemplate->id));
-            }
-        }else{
-            $url = Router::url('/', true) . 'files/'.$this->Session->read('User.company_id').'/pdf_template/header/template.docx';
-            $key = $this->_generate_onlyoffice_key('template'. date('Ymdhis'));
-            $html = $this->_convert_to_html($url,'docx','html',null,'Header','header',$this->Session->read('User.company_id'));
-            $path = Configure::read('files') . DS . 'pdf_template' . DS . 'header';
-            $file = $path . DS . "template.html" ;
-            $myfile = fopen($file, "w") or die("Unable to open file - 1");
-            $style = "<style>
-            body{font-family: '".$this->request->data['PdfTemplates']['font_face']."'; font-size:".$this->request->data['PdfTemplates']['font_size']."px}
-            table{width:100%;background-color: #ccc; border-color: #ccc; font-size:".$this->request->data['PdfTemplates']['font_size']."px;padding:0px;margin:0px}
-            tr{background-color: #fff;padding:0px;margin:0px}
-            td,th{background-color: #fff;left;padding:0px;margin:0px}
-            p{padding:1px;margin:0px}
-            </style>";
-            $html = str_replace('<html>','<!DOCTYPE html><html>',$html);
-            $pdfTemplate = $this->PdfTemplate->find('first',array('conditions'=>array('PdfTemplate.id'=>$record_id),'recursive'=>-1));
-            if($this->request->data['PdfTemplate']['html_cleanup'] == 0){
-                $html = $this->_html_cleanup($html);
-            }
-            $output = str_replace('<td width="', '<td alt="', $html);
-            $output = str_replace('&apos;', '"', $output);
-            $output = str_replace('&quot;', '"', $output);
-            $output = str_replace('</head>',$style.'</head>',$output);
-            fwrite($myfile, $output);
-            fclose($myfile); 
-            $this->Session->setFlash(__('Header Created', true), 'default', array('class' => 'alert-success'));
-            $this->redirect(array('action' => 'add','HeaderTemplate'));
-        }
-    }else{
-        if($this->request->params['pass'][0]){
-            if($this->request->params['pass'][0] == 'HeaderTemplate'){
-                $qcDocument['QcDocument']['title'] = 'PDF Header';
-                $this->set('qcDocument',$qcDocument);
-                $headerFile = Configure::read('files') . DS . 'pdf_template' . DS . 'header/template.docx';
-                if(file_exists($headerFile)){
-                    $this->set('headerFile',true);
-                }else{
-                    $header = $this->_generate_header(); 
-                }
-                $headerFileHtml = Configure::read('files') . DS . 'pdf_template' . DS . 'header/template.html';
-                if(file_exists($headerFileHtml)){
-                    $filetoread = new File($headerFileHtml);
-                    $html = $filetoread->read();
-                    $this->set('headerFileHtml',$html);
-                    $filetoread->close();
-                }else{
-                    $header = $this->_generate_header(); 
-                }
-                $key = $this->_generate_onlyoffice_key('template' . date('Ymdhis'));
-                $this->set('key',$key);
-                $this->set('header',true);
-            }else{
-                $this->set('header',false);
-                $customTable = $this->PdfTemplate->CustomTable->find('first',array(
-                    'fields'=>array(
-                        'CustomTable.id',
-                        'CustomTable.name',
-                        'CustomTable.table_name',
-                        'CustomTable.table_version',
-                        'CustomTable.qc_document_id',
-                        'CustomTable.fields',
-                        'CustomTable.belongs_to',
-                        'CustomTable.has_many',
-                        'CustomTable.child_tables_fields',
-                        'CustomTable.form_layout',
-                        'CustomTable.custom_table_id',
-                        'QcDocument.id',
-                    ),
-                    'conditions'=>array(
-                        'CustomTable.id'=>$custom_table_id,
-                    )
-                ));
-                $fields = json_decode($customTable['CustomTable']['fields'],true);
-                if($fields){
-                    foreach($fields as $field){
-                        $parentFields[$customTable['CustomTable']['table_name']][$field['field_name']] = $field['field_label'];
-                    }
-                }
-                $parentFields[$customTable['CustomTable']['table_name']]['prepared_by'] = base64_encode('prepared_by');
-                $parentFields[$customTable['CustomTable']['table_name']]['approved_by'] = base64_encode('approved_by');
-                $parentFields[$customTable['CustomTable']['table_name']]['created'] = base64_encode('created');
-                $parentFields[$customTable['CustomTable']['table_name']]['modified'] = base64_encode('modified');
-                // create folder/file/pdf_templates/custom_table_id/table_name.docx
-                $path = Configure::read('files') . DS . 'pdf_template' . DS .$customTable['CustomTable']['id'] ;
-                if(!file_exists($path . DS . 'template.docx')){
-                    $pdf_template_folder = new Folder();
-                    $pdf_template_folder->create($path,0777);
-                }
-                if(!$fontsize)$fontsize = '12';
-                if(!$fontface)$fontface = 'arial';
-                $qcDocument = $this->PdfTemplate->CustomTable->QcDocument->find('first',array(
-                    'fields'=>array(
-                        'QcDocument.id',
-                        'QcDocument.name',
-                        'QcDocument.file_type',
-                        'QcDocument.title',
-                        'QcDocument.document_number',
-                        'QcDocument.revision_number'
-                    ),
-                    'conditions'=>array('QcDocument.id'=>$customTable['CustomTable']['qc_document_id']),'recursive'=>-1));
-                // $content = $this->_generate_content($customTable['CustomTable']['fields'],$customTable,Inflector::classify($customTable['CustomTable']['table_name']),$fontsize,$fontface); 
-                // if(!in_array($qcDocument['QcDocument']['file_type'], array('doc','docx')) ){
-                //     $this->Session->setFlash(__('PDF Templates are only available for Doc, Docx file types.', true), 'default', array('class' => 'alert-danger'));
-                //     $this->redirect(array('action' => 'index'));
-                // }
-                $this->set('qcDocument',$qcDocument);
-                $pdfTemplateCount = $this->PdfTemplate->find('count',array('conditions'=>array('PdfTemplate.custom_table_id'=>$this->request->params['pass'][0])));
-                    $this->set('pdfTemplateCount',$pdfTemplateCount);
-                $html = $content;
-                if(in_array($qcDocument['QcDocument']['file_type'], array('doc','docx')) ){
-                    $file_type = $qcDocument['QcDocument']['file_type'];
-                    $file_name = $qcDocument['QcDocument']['title'];
-                    $document_number = $qcDocument['QcDocument']['document_number'];
-                    $document_version = $qcDocument['QcDocument']['revision_number'];
-                    // save previous file version
-                    $fileName = $document_number . '-' . $file_name . '-' . $document_version;
-                    $fileName = $this->_clean_table_names($fileName);
-                    $fileName = $fileName . '.' . $file_type;
-                    $existingDocument = Configure::read('files') . DS . 'qc_documents' . DS . $qcDocument['QcDocument']['id'] . DS . $fileName;
-                                        
-                    if(!file_exists($existingDocument)){
-                    }else{
-                        $copydoc = new File($existingDocument);
-                        $docnew = $path . DS . 'template.'.$qcDocument['QcDocument']['file_type'];
-                        copy($existingDocument,$docnew);
-                    }                    
-                    $file = $path .DS . "template.html" ;
-                    $myfile = fopen($file, "w") or die("Unable to open file - 1");
-                    fwrite($myfile, $html);
-                    fclose($myfile);
-                    $url = Router::url('/', true) . 'files/'.$this->Session->read('User.company_id').'/pdf_template/' . $customTable['CustomTable']['id'] .'/template.html' ;
-                    // $this->_convert_to_html($url,'html','docx',null,$customTable['CustomTable']['name'],$customTable['CustomTable']['id'],$this->Session->read('User.company_id'));
-                }else{
-                    $existingDocument = Configure::read('files') . DS . 'qc_documents' . DS . $qcDocument['QcDocument']['id'] . DS . $fileName;
-                    $this->set('qcDocument',$qcDocument);
-                    $path = Configure::read('files') . DS . 'pdf_template' . DS .$customTable['CustomTable']['id'] ;
-                    if(!file_exists($path . DS . 'template.docx')){
-                        $pdf_template_folder = new Folder();
-                        $pdf_template_folder->create($path,0777);
-                    }
-                    if(!$fontsize)$fontsize = '12';
-                    if(!$fontface)$fontface = 'arial';
-                    if($qc_document_id){
-                        $qcDocument = $this->PdfTemplate->CustomTable->QcDocument->find('first',array('conditions'=>array('QcDocument.id'=>$qc_document_id),'recursive'=>-1));
-                    }                    
-                    $content = $this->_generate_content($customTable['CustomTable']['fields'],$customTable,Inflector::classify($customTable['CustomTable']['table_name']),$fontsize,$fontface);
-                    $html = $content;
-                    $file = $path .DS . "template.html" ;
-                    $myfile = fopen($file, "w") or die("Unable to open file - 1");
-                    fwrite($myfile, $html);
-                    fclose($myfile);
-                    
-                    $url = Router::url('/', true) . 'files/'.$this->Session->read('User.company_id').'/pdf_template/' . $customTable['CustomTable']['id'] .'/template.html' ;
-                    $this->_convert_to_html($url,'html','docx',null,$customTable['CustomTable']['name'],$customTable['CustomTable']['id'],$this->Session->read('User.company_id'));
-                }
-                
-                $this->set('url',$url);
-                $this->set('customTable',$customTable);
-                $key = $this->_generate_onlyoffice_key($customTable['CustomTable']['id'] . date('Ymdhis'));
-                $this->set('key',$key);
-                $childTables = $this->PdfTemplate->CustomTable->find('all',array(
-                    'fields'=>array(
-                        'CustomTable.id',
-                        'CustomTable.name',
-                        'CustomTable.table_name',
-                        'CustomTable.table_version',
-                        'CustomTable.qc_document_id',
-                        'CustomTable.fields',
-                        'CustomTable.belongs_to',
-                        'CustomTable.has_many',
-                        'CustomTable.child_tables_fields',
-                        'CustomTable.form_layout',
-                        'CustomTable.custom_table_id',
-                        'QcDocument.id',
-                    ),
-                    'conditions'=>array(
-                        'OR'=>array(
-                            'CustomTable.custom_table_id'=>$custom_table_id
-                        )
-                    )
-                ));
-                if($childTables){
-                    foreach($childTables as $customTable){
-                        $fields = json_decode($customTable['CustomTable']['fields'],true);
-                        if($fields){
-                            foreach($fields as $field){
-                                $result[$customTable['CustomTable']['table_name']][$field['field_name']] = $field['field_label'];
+    $companyId = $this->Session->read('User.company_id');
+    $root = Configure::read('files') . DS . 'pdf_template';
+    $this->set(array(
+        'customTables' => $customTables,
+        'selectedTableId' => $custom_table_id,
+        'qcDocumentId' => $qc_document_id,
+        'header' => $header,
+        'headerFileExists' => is_file($root . DS . 'header' . DS . 'template.docx'),
+        'qcDocument' => array(),
+        'customTable' => array(),
+        'childTables' => array(),
+    ));
+
+    if ($isPost) {
+        $error = __('Select a custom table before saving the template.');
+        if ($header || $custom_table_id) {
+            $recordId = $header ? 'header' : $custom_table_id;
+            $path = $root . DS . $recordId;
+            $url = Router::url('/', true) . 'files/' . $companyId . '/pdf_template/' . $recordId . '/template.docx';
+            $error = __('The source document is missing. Reopen the template and try again.');
+            if (is_file($path . DS . 'template.docx')) {
+                $html = $this->_convert_to_html($url, 'docx', 'html', null, $header ? 'Header' : 'Template', $recordId, $companyId);
+                $error = __('The source document could not be converted. Please try saving again.');
+                if (is_string($html) && trim($html) !== '') {
+                    if ($header) {
+                        $settings = isset($this->request->data['PdfTemplates']) ? $this->request->data['PdfTemplates'] : array();
+                        $font = isset($settings['font_face']) && in_array($settings['font_face'], array('Arial', 'Times New Roman', 'Tahoma', 'Helvetica'), true)
+                            ? $settings['font_face'] : 'Arial';
+                        $size = isset($settings['font_size']) ? (int)$settings['font_size'] : 11;
+                        $style = "<style>body{font-family:'$font';font-size:{$size}px}table{width:100%;font-size:{$size}px}p{padding:1px;margin:0}</style>";
+                        $output = str_replace(array('<td width="', '&apos;', '</head>'), array('<td alt="', '"', $style . '</head>'), $html);
+                        if (file_put_contents($path . DS . 'template.html', $output) !== false) {
+                            $this->Session->setFlash(__('Header Created'), 'default', array('class' => 'alert-success'));
+                            return $this->redirect(array('action' => 'add', 'HeaderTemplate'));
+                        }
+                    } else {
+                        $data = $this->request->data['PdfTemplate'];
+                        $data['custom_table_id'] = $custom_table_id;
+                        $data['template'] = $html;
+                        $data['child_table_fields'] = json_encode(isset($data['child_table_fields']) ? $data['child_table_fields'] : array());
+                        $output = preg_replace('/(<[^>]+) style=".*?"/i', '$1', $html);
+                        $output = preg_replace('/cellspacing=".*?"/i', ' cellspacing="1"', $output);
+                        $output = preg_replace('/cellpadding=".*?"/i', ' cellpadding="3"', $output);
+                        $output = preg_replace('/border=".*?"/i', ' border="1"', $output);
+                        $output = str_replace(array('<span>', '</span>', '<td width="', '</head>'),
+                            array('', '', '<td alt="', '<style>table{width:100%;}</style></head>'), $output);
+
+                        $data['id'] = CakeText::uuid();
+                        $data['sr_no'] = 0;
+                        $new = $root . DS . $data['id'];
+                        $source = new Folder($path);
+                        $saved = false;
+                        try {
+                            if ($source->copy(array('to' => $new, 'mode' => 0777)) &&
+                                file_put_contents($new . DS . 'template.html', $output) === strlen($output)) {
+                                $this->PdfTemplate->create();
+                                $saved = $this->PdfTemplate->save(
+                                    array('PdfTemplate' => $data),
+                                    array('validate' => false, 'atomic' => false)
+                                );
                             }
+                        } catch (Exception $exception) {
+                            $this->log($exception->getMessage(), 'error');
                         }
-                        if(!$customTable['CustomTable']['custom_table_id']){
-                            $result[$customTable['CustomTable']['table_name']]['prepared_by'] = base64_encode('prepared_by');
-                            $result[$customTable['CustomTable']['table_name']]['approved_by'] = base64_encode('approved_by');
-                            $result[$customTable['CustomTable']['table_name']]['created'] = base64_encode('created');
-                            $result[$customTable['CustomTable']['table_name']]['modified'] = base64_encode('modified');
+                        if ($saved) {
+                            $source->delete($path);
+                            $this->Session->setFlash(__('Template Created'), 'default', array('class' => 'alert-success'));
+                            return $this->redirect(array('action' => 'edit', $data['id']));
+                        }
+                        if (is_dir($new)) {
+                            $destination = new Folder($new);
+                            $destination->delete();
                         }
                     }
-                    $this->set('fields',$result);
-                }else{
-
+                    $error = __('The template could not be saved. Please try again.');
                 }
-                $customTable = $this->PdfTemplate->CustomTable->find('first',array('conditions'=>array('CustomTable.id'=>$custom_table_id),'recursive'=>-1));
-                // $qcDocument = $this->PdfTemplate->CustomTable->QcDocument->find('first',array('conditions'=>array('QcDocument.id'=>$qc_document_id),'recursive'=>-1));
-                $this->set('customTable',$customTable);
-                $this->set('qcDocument',$qcDocument);
-                $this->set('childTables',$childTables);
             }
         }
+        $this->Session->setFlash($error, 'default', array('class' => 'alert-danger'));
     }
-    $customTables = $this->PdfTemplate->CustomTable->find('list', array('conditions' => array('CustomTable.publish' => 1, 'CustomTable.soft_delete' => 0)));
-    $this->set('customTables',$customTables);
-    $this->set('qcDocument',$qcDocument);
+
+    if ($custom_table_id) {
+        if ($header) {
+            $qcDocument['QcDocument']['title'] = 'PDF Header';
+            $this->set('qcDocument',$qcDocument);
+            $headerFile = Configure::read('files') . DS . 'pdf_template' . DS . 'header/template.docx';
+            $headerFileHtml = $root . DS . 'header' . DS . 'template.html';
+            if (!$isPost && !is_file($headerFile)) {
+                $this->_generate_header();
+            }
+            $this->set('headerFileHtml', is_file($headerFileHtml) ? file_get_contents($headerFileHtml) : '');
+            $key = $this->_generate_onlyoffice_key('template' . date('Ymdhis'));
+            $this->set('key',$key);
+            $this->set('sourceReady', is_file($headerFile));
+        }else{
+            $customTable = $this->PdfTemplate->CustomTable->find('first',array(
+                'fields'=>array(
+                    'CustomTable.id',
+                    'CustomTable.name',
+                    'CustomTable.table_name',
+                    'CustomTable.table_version',
+                    'CustomTable.qc_document_id',
+                    'CustomTable.fields',
+                    'CustomTable.belongs_to',
+                    'CustomTable.has_many',
+                    'CustomTable.child_tables_fields',
+                    'CustomTable.form_layout',
+                    'CustomTable.custom_table_id',
+                    'QcDocument.id',
+                ),
+                'conditions'=>array(
+                    'CustomTable.id'=>$custom_table_id,
+                )
+            ));
+            $path = $root . DS . $custom_table_id;
+            $qcDocument = $this->PdfTemplate->CustomTable->QcDocument->find('first', array(
+                'conditions' => array('QcDocument.id' => $qc_document_id ?: $customTable['CustomTable']['qc_document_id']),
+                'recursive' => -1,
+            ));
+            $document = isset($qcDocument['QcDocument']) ? $qcDocument['QcDocument'] : array();
+            $this->set('pdfTemplateCount', $this->PdfTemplate->find('count', array(
+                'conditions' => array('PdfTemplate.custom_table_id' => $custom_table_id)
+            )));
+            $url = Router::url('/', true) . 'files/' . $companyId . '/pdf_template/' . $custom_table_id . '/';
+            if (!is_file($path . DS . 'template.docx') && !$isPost) {
+                $folder = new Folder();
+                if ($folder->create($path, 0777)) {
+                    if (isset($document['file_type']) && in_array($document['file_type'], array('doc', 'docx'), true)) {
+                        $fileName = $this->_clean_table_names($document['document_number'] . '-' . $document['title'] . '-' . $document['revision_number']);
+                        $source = Configure::read('files') . DS . 'qc_documents' . DS . $document['id'] . DS . $fileName . '.' . $document['file_type'];
+                        if (is_file($source) && copy($source, $path . DS . 'template.' . $document['file_type']) && $document['file_type'] === 'doc') {
+                            $this->_convert_to_html($url . 'template.doc', 'doc', 'docx', null, $customTable['CustomTable']['name'], $custom_table_id, $companyId);
+                        }
+                    } else {
+                        $content = $this->_generate_content($customTable['CustomTable']['fields'], $customTable, Inflector::classify($customTable['CustomTable']['table_name']), '12', 'arial');
+                        if (file_put_contents($path . DS . 'template.html', $content) !== false) {
+                            $this->_convert_to_html($url . 'template.html', 'html', 'docx', null, $customTable['CustomTable']['name'], $custom_table_id, $companyId);
+                        }
+                    }
+                }
+            }
+            $url .= 'template.docx';
+            $this->set('sourceReady', is_file($path . DS . 'template.docx'));
+            $this->set('url',$url);
+            $this->set('customTable',$customTable);
+            $key = $this->_generate_onlyoffice_key($customTable['CustomTable']['id'] . date('Ymdhis'));
+            $this->set('key',$key);
+            $childTables = $this->PdfTemplate->CustomTable->find('all',array(
+                'fields'=>array(
+                    'CustomTable.id',
+                    'CustomTable.name',
+                    'CustomTable.table_name',
+                    'CustomTable.table_version',
+                    'CustomTable.qc_document_id',
+                    'CustomTable.fields',
+                    'CustomTable.belongs_to',
+                    'CustomTable.has_many',
+                    'CustomTable.child_tables_fields',
+                    'CustomTable.form_layout',
+                    'CustomTable.custom_table_id',
+                    'QcDocument.id',
+                ),
+                'conditions'=>array(
+                    'OR'=>array(
+                        'CustomTable.custom_table_id'=>$custom_table_id
+                    )
+                )
+            ));
+            $this->set('qcDocument',$qcDocument);
+            $this->set('childTables',$childTables);
+        }
+    }
 }
 
 public function _generate_content($fields = null, $record = null, $model = null,$fontsize = null,$fontface = null){
     $this->set('fontsize',$fontsize);
     $this->set('fontface',$fontface);
-    $path = WWW_ROOT .'files'. DS . 'pdf' . DS .$this->Session->read('User.id') . DS . $record[$model]['id'] ;
-    $fields = json_decode($fields,true);
-    $belongsTo = $this->$model->belongsTo;
+    $fields = (array)json_decode($fields,true);
+    $belongsTo = isset($this->$model->belongsTo) ? $this->$model->belongsTo : array();
     $str = "<style>
     body{font-family: '".$fontface."'; font-size:".$fontsize."px}
     table{background-color: #ccc; border-color: #ccc; font-size:".$fontsize."px}
@@ -406,15 +330,15 @@ public function _generate_content($fields = null, $record = null, $model = null,
     return $str;
 }
 
-public function _convert_to_html($url = null,$filetype = null,$outputtype = null, $password = null, $title = null,$record_id = null,$company_id = null){
+public function _convert_to_html($url = null,$filetype = null,$outputtype = null, $password = null, $title = null,$record_id = null,$company_id = null, $persist = true){
 
     $delpath = New Folder(WWW_ROOT .'files'. DS . 'pdf' . DS .$this->Session->read('User.id') . DS . $record_id);
-    if($record_id){
+    if($persist && $record_id){
         $delpath->delete(); 
     }
     $path = Configure::read('OnlyofficeConversionApi'). '/ConvertService.ashx';
     
-    $key = $this->_generate_onlyoffice_key($record_id . date('Ymdhis'));
+    $key = $this->_generate_onlyoffice_key($record_id . ($persist ? date('Ymdhis') : CakeText::uuid()));
     $payload = array(
         'async'=>false,
         'url'=>$url,
@@ -458,67 +382,84 @@ public function _convert_to_html($url = null,$filetype = null,$outputtype = null
     )
 );
     $context = stream_context_create($opts);
-    $response_data = file_get_contents($path, FALSE, $context);
-    $downloadUri = json_decode($response_data,true);
-    $downloadUri = $downloadUri['fileUrl'];
-    
-    $new_data = file_get_contents($downloadUri);
-    if ($new_data === FALSE) {
-        echo __("error");
-    } else {
-        if($this->request->data['PdfTemplate']['html_cleanup'] == 0 && $outputtype == 'html'){
-            if($record_id != 'cover'){
-                $new_data = $this->_html_cleanup($new_data);
-            }
-        }
-        $savepath = WWW_ROOT . 'files' . DS . $company_id. DS . 'pdf_template' . DS . $record_id;
-        if(file_exists($savepath)){
-        }else{
-            $folder = new Folder();
-            if ($folder->create($savepath,0777)) {
-            } else {
-                echo __("Folder creation failed");
-                exit;
-            }
-        }
-        $new_data = str_replace('&quot;','"',$new_data);
-        $file_for_save = WWW_ROOT .'files' . DS . $company_id. DS . 'pdf_template' . DS . $record_id . DS .'template.'.$outputtype;
-        if (file_put_contents($file_for_save, $new_data)) { 
-            return $new_data;
-        } else {
-
-        }
+    $response = @file_get_contents($path, false, $context);
+    $conversion = $response === false ? null : json_decode($response, true);
+    if (empty($conversion['fileUrl'])) {
+        return false;
     }
+    $new_data = @file_get_contents($conversion['fileUrl'], false, stream_context_create(array(
+        'http' => array('timeout' => 30),
+    )));
+    if ($new_data === false || $new_data === '') {
+        return false;
+    }
+    $settings = isset($this->request->data['PdfTemplate']) ? $this->request->data['PdfTemplate'] : array();
+    if ($outputtype === 'html') {
+        if ($persist && isset($settings['html_cleanup']) && (string)$settings['html_cleanup'] === '0' && $record_id !== 'cover') {
+            $new_data = $this->_html_cleanup($new_data);
+        }
+        $new_data = str_replace('&quot;', '"', $new_data);
+    }
+    if (!$persist) {
+        return $new_data;
+    }
+    $savepath = WWW_ROOT . 'files' . DS . $company_id . DS . 'pdf_template' . DS . $record_id;
+    $folder = new Folder();
+    if (!$folder->create($savepath, 0777)) {
+        return false;
+    }
+    $file = $savepath . DS . 'template.' . $outputtype;
+    return file_put_contents($file, $new_data) !== false ? $new_data : false;
+
 }
 
 public function edit($id = null){
-    if ($this->request->is('post')) {
-        $path = Configure::read('files') . DS . 'pdf_template' . DS . $this->request['data']['PdfTemplate']['id'] ;
-        if(file_exists($path . DS . 'template.docx')){
-            $pdf_template_folder = new Folder();
-            $pdf_template_folder->create($path,0777);
-            $url = Router::url('/', true) . 'files/'.$this->Session->read('User.company_id').'/pdf_template/' . $this->request['data']['PdfTemplate']['id'] .'/template.docx' ;
-            $html = $this->_convert_to_html($url,'docx','html',null,'Template',$this->request['data']['PdfTemplate']['id'],$this->Session->read('User.company_id'));
-            $html = str_replace('&quot;','"',$html);
-            if($this->request->data['PdfTemplate']['html_cleanup'] == 0){
-                $html = $this->_html_cleanup($html);
-            }
-            $this->request->data['PdfTemplate']['template'] = $html;
-            $this->request->data['PdfTemplate']['child_table_fields'] = json_encode($this->request->data['PdfTemplate']['child_table_fields']);
-            $this->PdfTemplate->create();
-            $this->PdfTemplate->save($this->request->data['PdfTemplate'],false);
+    $id = $id ?: (isset($this->request->data['PdfTemplate']['id']) ? $this->request->data['PdfTemplate']['id'] : null);
+    $companyId = $this->Session->read('User.company_id');
+    $pdfTemplate = $this->PdfTemplate->find('first', array('conditions' => array(
+        'PdfTemplate.id' => $id, 'PdfTemplate.company_id' => $companyId
+    )));
+    if (!$pdfTemplate) {
+        throw new NotFoundException(__('Template not found'));
+    }
+    if ($pdfTemplate['PdfTemplate']['template_type'] == 3) {
+        return $this->redirect(array('action' => 'add_cover', 'CoverTemplate'));
+    }
+
+    $directory = Configure::read('files') . DS . 'pdf_template' . DS . $id;
+    if ($this->request->is('get') && !empty($this->request->query['preview_status'])) {
+        $state = $this->_template_preview_state($directory);
+        if ($state['status'] === 'ready' && $state['revision'] !== ($this->request->query['revision'] ?? '')) {
+            $state['html'] = (string)file_get_contents($directory . DS . 'template.html');
         }
+        $this->response->disableCache();
+        $this->response->type('json');
+        $this->response->body(json_encode($state, JSON_INVALID_UTF8_SUBSTITUTE));
+        return $this->response;
     }
 
-    $pdfTemplate = $this->PdfTemplate->find('first',array('conditions'=>array('PdfTemplate.id'=>$id)));
-    if($pdfTemplate['PdfTemplate']['template_type'] == 3){
-        $this->redirect(array('action' => 'add_cover','CoverTemplate'));
+    $linkedTosFields = array();
+    if ($this->request->is(array('post', 'put'))) {
+        $data = $this->request->data['PdfTemplate'];
+        unset($data['id'], $data['company_id'], $data['template']);
+        if (isset($data['child_table_fields'])) {
+            $data['child_table_fields'] = json_encode($data['child_table_fields']);
+        }
+        if ($this->_update_template_preview($id, $companyId, $directory, $data)) {
+            $this->Session->setFlash(__('Template saved. Preview updated.'), 'default', array('class' => 'alert-success'));
+        } else {
+            $this->Session->setFlash(__('The template preview could not be generated. Please try saving again.'), 'default', array('class' => 'alert-danger'));
+        }
+        return $this->redirect(array('action' => 'edit', $id));
     }
+    $previewState = $this->_template_preview_state($directory);
+    App::uses('OnlyofficeRecordCallback', 'Lib');
+    $previewSignature = OnlyofficeRecordCallback::signature($companyId, $id, $this->Session->read('User.id'), 'pdf-template');
+    $previewFile = $directory . DS . 'template.html';
+    $previewHtml = is_file($previewFile) ? file_get_contents($previewFile) : $pdfTemplate['PdfTemplate']['template'];
+    $this->set(compact('previewSignature', 'previewState', 'previewHtml'));
 
-    if($pdfTemplate){ 
-        $folder = Configure::read('files') . DS .'pdf_template' . DS . $pdfTemplate['PdfTemplate']['id'];
-        $file = $folder . DS .'template.html';
-        $this->_write_to_file($folder,$file,$html);
+    if ($pdfTemplate) {
         $this->request->data = $pdfTemplate;
         $customTable = $this->PdfTemplate->CustomTable->find('first',array(
             'fields'=>array(
@@ -583,31 +524,27 @@ public function edit($id = null){
                 )
             )
         ));
-        if($childTables){
-            foreach($childTables as $customTable){
-                $fields = json_decode($customTable['CustomTable']['fields'],true);
-                if($fields){
-                    foreach($fields as $field){
-                        $result[$customTable['CustomTable']['table_name']][$field['field_name']] = $field['field_label'];
-                    }
-                }
-                if(!$customTable['CustomTable']['custom_table_id']){
-                    $result[$customTable['CustomTable']['table_name']]['prepared_by'] = base64_encode('prepared_by');
-                    $result[$customTable['CustomTable']['table_name']]['approved_by'] = base64_encode('approved_by');
-                    $result[$customTable['CustomTable']['table_name']]['created'] = base64_encode('created');
-                    $result[$customTable['CustomTable']['table_name']]['modified'] = base64_encode('modified');
-                }
-            }
-            $this->set('fields',$result);
-        }else{
-
+        $linkedDocumentTables = $this->_pdf_linked_document_tables(
+            $this->PdfTemplate->CustomTable,
+            $this->Session->read('User.company_id'),
+            $customTable['CustomTable']['qc_document_id'],
+            array('CustomTable.id', 'CustomTable.name', 'CustomTable.table_name', 'CustomTable.fields', 'CustomTable.qc_document_id')
+        );
+        foreach ($linkedDocumentTables as &$linkedDocumentTable) {
+            $linkedDocumentTable['isLinkedDocument'] = true;
         }
-        $this->request->data['PdfTemplate']['child_table_fields'] = $result;
-        $this->set('qcDocument',$qcDocument);
+        unset($linkedDocumentTable);
+        $childTables = array_merge($childTables, $linkedDocumentTables);
+        $childConfiguration = json_decode((string)$pdfTemplate['PdfTemplate']['child_table_fields'], true);
+        foreach ($childTables as &$childTable) {
+            $childTable['CustomTable']['orderedFields'] = array_keys(
+                $this->PdfTemplate->orderedChildFields($childTable['CustomTable'], $childConfiguration)
+            );
+        }
+        unset($childTable);
         $this->set('customTable',$customTable);
         $key = $this->_generate_onlyoffice_key($pdfTemplate['PdfTemplate']['id'] . date('Ymdhis'));
         $this->set('key',$key);
-        $this->set('qcDocument',$qcDocument);
         $this->set('childTables',$childTables);
         $this->set('parentFields',$parentFields);
         $this->set('linkedTosFields',$linkedTosFields);
@@ -618,6 +555,106 @@ public function edit($id = null){
     $this->set('customTables',$customTables);
 }
 
+protected function _template_preview_state($directory) {
+    $file = $directory . DS . 'preview-status.json';
+    $state = is_file($file) ? json_decode((string)file_get_contents($file), true) : null;
+    if (empty($state['revision'])) {
+        return array('revision' => '', 'status' => 'idle');
+    }
+    if ($state['status'] === 'generating' && time() - $state['updated'] > 120) {
+        $state['status'] = 'failed';
+    }
+    unset($state['updated']);
+    return $state;
+}
+
+protected function _update_template_preview($id, $companyId, $directory, $settings = array(), $downloadUrl = null, $saveFailed = false) {
+    $lock = is_dir($directory) ? @fopen($directory . DS . '.preview.lock', 'c') : false;
+    if (!$lock) {
+        return false;
+    }
+
+    $stateFile = $directory . DS . 'preview-status.json';
+    $state = array('revision' => CakeText::uuid(), 'status' => 'generating', 'updated' => time());
+    try {
+        if (!flock($lock, LOCK_EX)) {
+            return false;
+        }
+        $this->_write_to_file($directory, $stateFile, json_encode($state));
+        if ($saveFailed) {
+            throw new RuntimeException('ONLYOFFICE could not save the document.');
+        }
+        if ($downloadUrl !== null) {
+            $docx = @file_get_contents($downloadUrl, false, stream_context_create(array(
+                'http' => array('timeout' => 30),
+            )));
+            if ($docx === false || strncmp($docx, "PK\x03\x04", 4) !== 0) {
+                throw new RuntimeException('The saved DOCX could not be downloaded.');
+            }
+            $this->_write_to_file($directory, $directory . DS . 'template.docx', $docx);
+        }
+        if (!is_file($directory . DS . 'template.docx')) {
+            throw new RuntimeException('The template source document is missing.');
+        }
+        $url = Router::url('/', true) . 'files/' . $companyId . '/pdf_template/' . $id . '/template.docx';
+        $html = $this->_convert_to_html($url, 'docx', 'html', null, 'Template', $id, $companyId, false);
+        if ($html === false || trim($html) === '') {
+            throw new RuntimeException('ONLYOFFICE could not convert the template to HTML.');
+        }
+        $this->PdfTemplate->id = $id;
+        $cleanup = isset($settings['html_cleanup']) ? $settings['html_cleanup'] : $this->PdfTemplate->field('html_cleanup');
+        if ((string)$cleanup === '0') {
+            $html = $this->_html_cleanup($html);
+        }
+
+        $settings['template'] = $html;
+        if (!$this->PdfTemplate->save(array('PdfTemplate' => $settings), false)) {
+            throw new RuntimeException('The converted template could not be saved.');
+        }
+        $this->_write_to_file($directory, $directory . DS . 'template.html', $html);
+        $state['status'] = 'ready';
+        $this->_write_to_file($directory, $stateFile, json_encode($state));
+        return true;
+    } catch (Exception $exception) {
+        $this->log($exception->getMessage(), 'error');
+        $state['status'] = 'failed';
+        try {
+            $this->_write_to_file($directory, $stateFile, json_encode($state));
+        } catch (Exception $stateError) {
+            $this->log($stateError->getMessage(), 'error');
+        }
+        return false;
+    } finally {
+        fclose($lock);
+    }
+}
+
+protected function _save_synced_template($local, $data) {
+    $id = $local['record_id'] ?? '';
+    $companyId = $local['company_id'] ?? '';
+    $status = (int)($data['status'] ?? 0);
+    App::uses('Validation', 'Utility');
+    App::uses('OnlyofficeRecordCallback', 'Lib');
+    $signature = OnlyofficeRecordCallback::signature($companyId, $id, $local['user'] ?? '', 'pdf-template');
+    if (!Validation::uuid($id) || !Validation::uuid($companyId) || $signature === null ||
+        !hash_equals($signature, (string)($local['preview_signature'] ?? ''))) {
+        return false;
+    }
+    if (!in_array($status, array(2, 3, 6, 7), true)) {
+        return true;
+    }
+    $exists = $this->PdfTemplate->find('count', array('conditions' => array(
+        'PdfTemplate.id' => $id, 'PdfTemplate.company_id' => $companyId, 'PdfTemplate.soft_delete' => 0
+    )));
+    if (!$exists) {
+        return false;
+    }
+    $directory = WWW_ROOT . 'files' . DS . $companyId . DS . 'pdf_template' . DS . $id;
+    $url = $data['url'] ?? '';
+    $saveFailed = in_array($status, array(3, 7), true) || !preg_match('~^https?://~i', $url);
+    return $this->_update_template_preview($id, $companyId, $directory, array(), $url, $saveFailed);
+}
+
 public function save_template() {
     $this->autoRender = false;
     $local = $this->request->params['named'];
@@ -626,6 +663,11 @@ public function save_template() {
     }
     
     $data = json_decode($body_stream, TRUE);
+    if (isset($local['preview_signature'])) {
+        $this->response->type('json');
+        $this->response->body(json_encode(array('error' => $this->_save_synced_template($local, $data) ? 0 : 1)));
+        return $this->response;
+    }
     if ($data["status"] == 2) {
         $data = json_decode($body_stream, TRUE);
         $record_id = $this->request->params['named']['record_id'];
@@ -758,7 +800,6 @@ public function _write_html_file($filename = null, $content = null, $record_id =
     fclose($myfile);
     $url = Router::url('/', true) . 'files/'.$this->Session->read('User.company_id').'/pdf_template/'.$record_id.'/'.$filename.'.html';
     $key = $this->_generate_onlyoffice_key('template'. date('Ymdhis'));
-    $html = str_replace('&quot;','"',$html);
     $html = $this->_convert_to_html($url,'html','docx',null,$record_id,$record_id,$this->Session->read('User.company_id'));
 }
 

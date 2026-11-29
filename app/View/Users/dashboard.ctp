@@ -231,7 +231,25 @@ $pptarray = array('ppt','pptx');
     $scheduleFilterScript .= '?v=' . filemtime(WWW_ROOT . 'js' . DS . 'dashboard-schedule-filters.js');
     ?>
     <script src="<?php echo h($scheduleFilterScript); ?>" defer></script>
-    <?php if($approvals){ ?>
+    <?php
+    $renderDisplayFields = function ($fields) {
+      foreach ($fields as $recordDetail) { ?>
+        <strong><?php echo h($recordDetail['label']); ?>:</strong>
+        <?php echo h($recordDetail['value']); ?><br />
+      <?php }
+    };
+    $renderApprovalRecord = function ($approval) use ($renderDisplayFields) {
+      if (!empty($approval['record_details'])) {
+        $renderDisplayFields($approval['record_details']);
+      } else {
+        echo h($approval['title'] ?? '');
+      }
+      if (!empty($approval['parent_record_details'])) { ?>
+        <div class="text-muted"><small><?php echo h(__('Parent record')); ?></small></div>
+        <?php $renderDisplayFields($approval['parent_record_details']); ?>
+      <?php }
+    };
+    if($approvals){ ?>
       <div class="row">
         <div class="col-md-12">
           <div class="box box-default">
@@ -257,16 +275,7 @@ $pptarray = array('ppt','pptx');
                       <tr>
                         <td><?php echo h($approval['Approval']['model_name']); ?>&nbsp;</td>
                         <td><?php echo h($approval['Approval']['created']); ?>&nbsp;</td>
-                        <td>
-                          <?php if(!empty($approval['Approval']['record_details'])){ ?>
-                            <?php foreach($approval['Approval']['record_details'] as $recordDetail){ ?>
-                              <strong><?php echo h($recordDetail['label']); ?>:</strong>
-                              <?php echo h($recordDetail['value']); ?><br />
-                            <?php } ?>
-                          <?php }else{ ?>
-                            <?php echo h($approval['Approval']['title']); ?>&nbsp;
-                          <?php } ?>
-                        </td>
+                        <td><?php $renderApprovalRecord($approval['Approval']); ?></td>
                         <td><?php echo h($approval['From']['name']); ?>&nbsp;</td>
                         <td><?php echo h($approval['Approval']['display_comments']); ?>&nbsp;</td>
                         <td><?php echo h($approval['Approval']['step_title']); ?></td>
@@ -313,6 +322,7 @@ $pptarray = array('ppt','pptx');
                   <tr>
                     <th><?php echo h(__('Table')); ?></th>
                     <th><?php echo h(__('Date/time')); ?></th>
+                    <th><?php echo h(__('Record')); ?></th>
                     <th><?php echo h(__('From')); ?></th>
                     <th><?php echo h(__('Comments')); ?></th>
                     <th><?php echo h(__('Current step')); ?></th>
@@ -323,6 +333,7 @@ $pptarray = array('ppt','pptx');
                     <tr>
                       <td><?php echo h($approvalComment['Approval']['model_name']); ?>&nbsp;</td>
                       <td><?php echo h($approvalComment['ApprovalComment']['created']); ?>&nbsp;</td>
+                      <td><?php $renderApprovalRecord($approvalComment['Approval']); ?></td>
                       <td><?php echo h($approvalComment['From']['name']); ?>&nbsp;</td>
                       <td><?php echo h($approvalComment['ApprovalComment']['comments']); ?>&nbsp;</td>
                       <td><?php echo h($approvalComment['Approval']['step_title']); ?></td>

@@ -55,6 +55,12 @@
 
 						<?php echo "<div class='hide'>".$this->Form->hidden('fields',array('class'=>'form-control',)) . '</div>'; ?>
 						<?php echo "<div class='col-md-3'>".$this->Form->input('approval_process_id',array( 'class'=>'form-control',)) . '</div>'; ?>
+                        <div class="col-md-3">
+                            <?php echo $this->Form->input('submit_auth_required', array(
+                                'type' => 'radio', 'legend' => __('Require login password on submit'),
+                                'options' => array(1 => __('Yes'), 0 => __('No')), 'default' => 0
+                            )); ?>
+                        </div>
 						
 						
 						<?php 

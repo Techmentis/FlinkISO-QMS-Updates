@@ -18,6 +18,7 @@ class CustomTablesController extends AppController {
     public $components = array('Paginator','AvailableForms','CreateModel', 'CreateView', 'CreateChildModel');
 
     protected $_moduleRuleRebuild = false;
+    private $_validatedDateRangeTables = array();
 
     public $reserved_fields = array("id", "prepared_by", "approved_by", "created", "modified", "sr_no", "qc_document_id", "file_id", "file_key", "parent_id", "additional_files", "approval_step_id", "created_by", "modified_by", "status_user_id", "record_status", "branchid", "departmentid", "company_id", "soft_delete", "process_id", "publish", "custom_table_id");
 
@@ -40,6 +41,15 @@ class CustomTablesController extends AppController {
             if(!$id && !empty($this->request->params['named']['custom_table_id'])) $id = $this->request->params['named']['custom_table_id'];
             if(!empty($this->request->data['CustomTable']['id']) && (string)$this->request->data['CustomTable']['id'] !== (string)$id){
                 throw new BadRequestException(__('The submitted form does not match the requested form.'));
+            }
+            if ($this->action === 'rebuild_module' && $this->request->is('post')) {
+                try {
+                    $module = $this->_rule_module_tables($id);
+                } catch (NotFoundException $e) {
+                    $this->_availability_json(false, $e->getMessage(), 404)->send();
+                    $this->_stop();
+                }
+                $id = $module['root']['id'];
             }
             $isRecreate = in_array($this->action, array('recreate', 'recreate_child'), true);
             $recreateSubmit = $isRecreate && ($this->request->is('post') || $this->request->is('put'));
@@ -203,7 +213,7 @@ class CustomTablesController extends AppController {
      * @return void
      */
     public function index() {
-        if(!empty($this->request->params['named']['qc_document_id'])){
+        if($this->request->params['named']['qc_document_id']){
             $accessConditions = array('CustomTable.qc_document_id'=>$this->request->params['named']['qc_document_id']);
         }else{
             $accessConditions = array();
@@ -251,12 +261,12 @@ class CustomTablesController extends AppController {
             $accessConditions[] = array();
         }
 
-        if(!empty($this->request->params['named']['standard_id'])){
+        if($this->request->params['named']['standard_id']){
             $accessConditions[] = array(
                 'QcDocument.standard_id'=>$this->request->params['named']['standard_id']
             );
         }
-
+        
         $indexConditions = array($accessConditions, $conditions, $tablesearch);
         $showChildRows = $showChildRows && !$tablesearch && empty($this->request->params['named']['qc_document_id']);
         if($tableType === 1){
@@ -344,7 +354,6 @@ class CustomTablesController extends AppController {
         $this->_get_count();
         $standards = $this->CustomTable->QcDocument->Standard->find('list', array('recursive' => -1, 'conditions' => array('Standard.publish'=>1)));
         $this->set('standards',$standards);
-        $cTableCount = array();
         // table count
         foreach($standards as $standard_id => $standard_name){
             $cTableCount[$standard_id] = $this->CustomTable->find('count',array('conditions'=>array('QcDocument.standard_id'=>$standard_id)));
@@ -458,7 +467,8 @@ class CustomTablesController extends AppController {
             'recursive' => 0,
             'conditions' => array(
                 'QcDocument.parent_document_id' => $customTable['CustomTable']['qc_document_id'],
-                'CustomTable.table_type !=' => 2
+                'CustomTable.table_type !=' => 2,
+                'OR' => array('TRIM(CustomTable.custom_table_id)' => '', 'CustomTable.custom_table_id' => null)
             ),
             'order' => array('QcDocument.title' => 'ASC', 'CustomTable.name' => 'ASC')
         ));
@@ -507,7 +517,8 @@ class CustomTablesController extends AppController {
             'recursive' => 0,
             'conditions' => array(
                 'QcDocument.parent_document_id' => $customTable['CustomTable']['qc_document_id'],
-                'CustomTable.table_type !=' => 2
+                'CustomTable.table_type !=' => 2,
+                'OR' => array('TRIM(CustomTable.custom_table_id)' => '', 'CustomTable.custom_table_id' => null)
             ),
             'order' => array('QcDocument.title' => 'ASC', 'CustomTable.name' => 'ASC')
         ));
@@ -596,52 +607,22 @@ class CustomTablesController extends AppController {
             return;
         }
 
-        $mainTable = $this->CustomTable->find('first', array(
-            'recursive' => -1,
-            'conditions' => array(
-                'CustomTable.id' => $id,
-                'CustomTable.company_id'=>$this->Session->read('User.company_id'),
-                'OR' => array(
-                    array('CustomTable.custom_table_id' => null),
-                    array('CustomTable.custom_table_id' => '')
-                )
-            )
-        ));
-        if (empty($mainTable)) {
-            $this->response->statusCode(404);
-            echo json_encode(array('success' => false, 'message' => __('Main table not found.')));
-            return;
+        try {
+            $module = $this->_rule_module_tables($id);
+        } catch (NotFoundException $e) {
+            return $this->_availability_json(false, $e->getMessage(), 404);
         }
-
-        $childForms = $this->CustomTable->find('all', array(
-            'recursive' => -1,
-            'conditions' => array('CustomTable.custom_table_id' => $mainTable['CustomTable']['id'], 'CustomTable.company_id'=>$this->Session->read('User.company_id')),
-            'order' => array('CustomTable.table_version' => 'ASC', 'CustomTable.name' => 'ASC')
-        ));
-        $childDocumentForms = $this->CustomTable->find('all', array(
-            'recursive' => 0,
-            'conditions' => array(
-                'QcDocument.parent_document_id' => $mainTable['CustomTable']['qc_document_id'],
-                'CustomTable.table_type !=' => 2,
-                'CustomTable.company_id'=>$this->Session->read('User.company_id')
-            ),
-            'order' => array('QcDocument.title' => 'ASC', 'CustomTable.name' => 'ASC')
-        ));
 
         $rebuilt = array();
         $this->_moduleRuleRebuild = true;
         @set_time_limit(300);
         try{
-            $this->_rebuild_saved_table($mainTable, false);
-            $rebuilt[] = array('type' => 'Main table', 'name' => $mainTable['CustomTable']['name']);
-
-            foreach ($childForms as $childForm) {
-                $this->_rebuild_saved_table($childForm, true);
-                $rebuilt[] = array('type' => 'Child form', 'name' => $childForm['CustomTable']['name']);
-            }
-            foreach ($childDocumentForms as $childDocumentForm) {
-                $this->_rebuild_saved_table($childDocumentForm, false);
-                $rebuilt[] = array('type' => 'Child document form', 'name' => $childDocumentForm['CustomTable']['name']);
+            foreach ($module['tables'] as $table) {
+                $isChild = !empty($table['custom_table_id']);
+                $type = $table['id'] === $module['root']['id'] ? 'Main table'
+                    : ($isChild ? 'Child form' : 'Child document form');
+                $this->_rebuild_saved_table(array('CustomTable' => $table), $isChild);
+                $rebuilt[] = array('type' => $type, 'name' => $table['name']);
             }
 
             $this->_clear_cake_cache();
@@ -1165,7 +1146,8 @@ class CustomTablesController extends AppController {
 
             $childData['linkedTos'] = json_encode($this->_rebuild_linked_tos());
             $childData['linkedTosWithDisplay'] = json_encode($this->_returnDetaultField($fields));
-            $apiPayload = array($childData, $tableNameVersion[0], $friendlyName, $defaultField, $parent);
+            $generationChildData = $this->_date_range_generation_request($childData);
+            $apiPayload = array($generationChildData, $tableNameVersion[0], $friendlyName, $defaultField, $this->_date_range_generation_request($parent));
             $apiResponse = json_decode($this->curl('post', 'custom_forms', 'create_child', $apiPayload), true);
             if (!$apiResponse || !empty($apiResponse['error']) || empty($apiResponse['response']['finalResult'])) {
                 $result['success'] = false;
@@ -1433,7 +1415,7 @@ class CustomTablesController extends AppController {
     private function _resolve_child_default_field(&$fields) {
         $active = array();
         foreach((array)$fields as $index => $field){
-            if(empty($field['field_name']) || !empty($field['drop']) || in_array((int)$field['display_type'], array(5, 7, 8, 9, 10), true)) continue;
+            if(empty($field['field_name']) || !empty($field['drop']) || ($field['data_type'] ?? '') === 'date-range' || in_array((int)$field['display_type'], array(5, 7, 8, 9, 10), true)) continue;
             $active[$field['field_name']] = $index;
             if(!empty($field['default_field'])) return $this->_clean_table_names($field['field_name']);
         }
@@ -1638,6 +1620,107 @@ class CustomTablesController extends AppController {
         $this->_commons($this->Session->read('User.id'));
     }
 
+    /**
+     * A date range is kept as one logical builder field, but generated forms
+     * and physical tables use two ordinary DATE fields. This keeps the rest of
+     * the legacy form generator compatible with the new composite control.
+     */
+    private function _expand_date_range_fields($fields) {
+        $expanded = array();
+        foreach ((array)$fields as $field) {
+            if (empty($field['data_type']) || $field['data_type'] !== 'date-range') {
+                $expanded[] = $field;
+                continue;
+            }
+
+            $baseName = !empty($field['field_name']) ? $this->_clean_field_names($field['field_name']) : '';
+            if ($baseName === '' || strlen($baseName) > 58 || !empty($field['default_field'])) {
+                throw new BadRequestException(__('Date Range needs a field name of up to 58 characters and cannot be the default display field.'));
+            }
+
+            $oldBaseName = !empty($field['old_field_name']) && $field['old_field_name'] !== '0'
+                ? $this->_clean_field_names($field['old_field_name'])
+                : $baseName;
+            $baseLabel = !empty($field['field_label']) ? $field['field_label'] : '';
+            if ($baseLabel !== '' && $this->_isBase64Encoded($baseLabel)) $baseLabel = base64_decode($baseLabel);
+            if ($baseLabel === '') $baseLabel = Inflector::humanize($baseName);
+            $labels = array(
+                'start' => !empty($field['date_range_start_label']) ? $field['date_range_start_label'] : $baseLabel . ' - Start',
+                'end' => !empty($field['date_range_end_label']) ? $field['date_range_end_label'] : $baseLabel . ' - End'
+            );
+            $allowOpen = !empty($field['date_range_allow_open']) ? 1 : 0;
+            $rangeSize = max(1, (int)floor((!empty($field['size']) ? (int)$field['size'] : 12) / 2));
+
+            foreach (array('start', 'end') as $role) {
+                $dateField = $field;
+                $otherRole = $role === 'start' ? 'end' : 'start';
+                $dateField['field_name'] = $baseName . '_' . $role;
+                $dateField['old_field_name'] = $oldBaseName . '_' . $role;
+                $dateField['field_label'] = base64_encode($labels[$role]);
+                $dateField['data_type'] = 'date';
+                $dateField['field_type'] = 5;
+                $dateField['display_type'] = 0;
+                $dateField['size'] = $rangeSize;
+                $dateField['default_field'] = 0;
+                $dateField['linked_to'] = -1;
+                $dateField['date_range_group'] = $baseName;
+                $dateField['date_range_role'] = $role;
+                $dateField['date_range_other_field'] = $baseName . '_' . $otherRole;
+                $dateField['date_range_allow_open'] = $allowOpen;
+                $expanded[] = $dateField;
+            }
+        }
+        return $expanded;
+    }
+
+    private function _date_range_generation_request($requestData) {
+        $fields = $requestData['CustomTableFields'] ?? json_decode($requestData['CustomTable']['fields'] ?? '', true);
+        if (!$fields) return $requestData;
+        $requestData['CustomTableFields'] = $this->_expand_date_range_fields($fields);
+        if (!empty($requestData['CustomTable'])) {
+            $requestData['CustomTable']['fields'] = json_encode($requestData['CustomTableFields']);
+        }
+        return $requestData;
+    }
+
+    private function _validate_date_range_columns($tableName, $fields) {
+        $dateFields = array_filter((array)$fields, function ($field) {
+            return ($field['data_type'] ?? '') === 'date-range';
+        });
+        if (!$dateFields) return;
+        $ordinary = array_fill_keys($this->reserved_fields, true);
+        foreach ($fields as $field) {
+            if (($field['data_type'] ?? '') !== 'date-range' && !empty($field['field_name'])) {
+                $ordinary[$this->_clean_field_names($field['field_name'])] = true;
+            }
+        }
+
+        $db = $this->CustomTable->getDataSource();
+        $columns = $db->execute('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?', array(), array($tableName));
+        if (!$columns) throw new InternalErrorException(__('Could not verify Date Range columns.'));
+        $existing = array_fill_keys($columns->fetchAll(PDO::FETCH_COLUMN), true);
+        $columns->closeCursor();
+
+        $definition = $this->CustomTable->find('first', array(
+            'recursive' => -1, 'fields' => array('CustomTable.fields'),
+            'conditions' => array('CustomTable.table_name' => $tableName, 'CustomTable.company_id' => $this->Session->read('User.company_id'))
+        ));
+        $saved = array_column(json_decode($definition['CustomTable']['fields'] ?? '', true) ?: array(), 'data_type', 'field_name');
+        foreach ($this->_expand_date_range_fields($dateFields) as $endpoint) {
+            $name = $endpoint['field_name'];
+            $oldName = $endpoint['old_field_name'];
+            $oldBase = substr($oldName, 0, strrpos($oldName, '_'));
+            $savedRange = ($saved[$endpoint['date_range_group']] ?? null) === 'date-range';
+            if (isset($ordinary[$name]) || (isset($existing[$name]) && !$savedRange)) {
+                throw new BadRequestException(__('Date Range column %s is already in use.', h($name)));
+            }
+            if ($name !== $oldName && isset($existing[$oldName]) && ($saved[$oldBase] ?? null) !== 'date-range') {
+                throw new BadRequestException(__('Date Range cannot rename a column from another field.'));
+            }
+            $ordinary[$name] = true;
+        }
+    }
+
     // 1st step add new table
     public function _add_new_table($table_name = null,$defaultfield = null,$sqld = null,$fields = null,$reconcileDeletedFields = false){
         // A child rebuild must never apply its field list to the parent table.
@@ -1648,13 +1731,15 @@ class CustomTablesController extends AppController {
             CakeLog::write('error', 'Refusing mismatched custom-table schema update. Requested: '.$requestTableName.' Target: '.$table_name);
             return false;
         }
+        $definitionFields = $requestTableName === $table_name ? ($this->request->data['CustomTableFields'] ?? $fields) : $fields;
+        if (!isset($this->_validatedDateRangeTables[$table_name])) {
+            $this->_validate_date_range_columns($table_name, $definitionFields);
+            $this->_validatedDateRangeTables[$table_name] = true;
+        }
+        $fields = $this->_expand_date_range_fields($fields);
         $updatesqls = array();
         $addsqls = array();
         $dropsqls = array();
-        foreach($fields as $field){
-            $newFields[] = $field;
-        }
-        $fields = $newFields;
         $sql = "CREATE TABLE IF NOT EXISTS `" . $table_name . "` ( ";
         $sql .= "`id` varchar(36) NOT NULL ,";
         $sql .= "`sr_no` int(11) NOT NULL AUTO_INCREMENT,";
@@ -1705,8 +1790,16 @@ class CustomTablesController extends AppController {
             $existingColumns = array();
         }
         // run above sql first and then add alter table commands one by one
-        foreach ($fields as $chkd) {            
-            if($chkd['new'] == 0 && !empty($chkd['field_name']) && !empty($chkd['old_field_name'])){
+        foreach ($fields as $chkd) {
+            $isMandatory = isset($chkd['mandatory']) ? $chkd['mandatory'] : (isset($chkd['mandetory']) ? $chkd['mandetory'] : 0);
+            // Users outside the configured designation cannot submit these two fields.
+            $allowOmissionOnAdd = $table_name === 'tbl_annexure_i_change_control_v1s'
+                && in_array($chkd['field_name'] ?? '', array('expected_completion_date', 'identification_of_change'), true);
+            $m = $isMandatory == 1 && !$allowOmissionOnAdd && empty($chkd['date_range_role']) ? ' NOT ' : '';
+
+            $isRangeEndpoint = !empty($chkd['date_range_role']);
+            if($chkd['new'] == 0 && !empty($chkd['field_name']) && !empty($chkd['old_field_name'])
+                && (!$isRangeEndpoint || isset($existingColumns[$chkd['old_field_name']]))){
                 switch ($chkd['field_type']) {
                     case 0: // varchar
                     $type = 'varchar('.$chkd['length'].')';
@@ -1737,9 +1830,6 @@ class CustomTablesController extends AppController {
                 break;
             }
 
-            $isMandatory = isset($chkd['mandatory']) ? $chkd['mandatory'] : (isset($chkd['mandetory']) ? $chkd['mandetory'] : 0);
-            if($isMandatory == 1)$m = ' NOT ';
-            else $m = '';
 
             if(!in_array($chkd['field_name'],$this->reserved_fields))$updatesqls[] = 'ALTER TABLE `'.$table_name.'` CHANGE `'.$chkd['old_field_name'].'` `'.$chkd['field_name'].'` '.$type. ' '. $m.' NULL;';
         }
@@ -1749,7 +1839,10 @@ class CustomTablesController extends AppController {
         }
 
         $columnMissing = !empty($existingColumns) && !isset($existingColumns[$chkd['field_name']]);
-        if($chkd['new'] == 1 || $columnMissing){
+        $rangeRename = !empty($chkd['date_range_role']) && empty($chkd['new'])
+            && isset($existingColumns[$chkd['old_field_name']]);
+        if(($chkd['new'] == 1 || $columnMissing) && !$rangeRename
+            && (!$isRangeEndpoint || !isset($existingColumns[$chkd['field_name']]))){
             switch ($chkd['field_type']) {
             case 0: // varchar
             $type = 'varchar('.$chkd['length'].')';
@@ -1780,9 +1873,6 @@ class CustomTablesController extends AppController {
             break;
         }
 
-        $isMandatory = isset($chkd['mandatory']) ? $chkd['mandatory'] : (isset($chkd['mandetory']) ? $chkd['mandetory'] : 0);
-        if($isMandatory == 1)$m = ' NOT ';
-        else $m = '';
         if($chkd['display_type'] != 7 && $chkd['display_type'] != 5 && $chkd['display_type'] != 10){
             if(!in_array($chkd['field_name'],$this->reserved_fields)){
                 $addsqls[] =  'ALTER TABLE `'.$table_name.'` ADD `'.$chkd['field_name'].'` '.$type.' '. $m .' NULL AFTER `sr_no`;';
@@ -1889,6 +1979,7 @@ class CustomTablesController extends AppController {
             
             $this->_commons($this->Session->read('User.id'));
             
+            $this->_normalize_submit_auth_required();
             $this->request->data['CustomTable']['password'] = Security::hash($this->request->data['CustomTable']['password'], 'md5', true);
             
             foreach($this->request->data['CustomTableFields'] as $fields){
@@ -2046,7 +2137,8 @@ class CustomTablesController extends AppController {
                         $friendlyName = $this->request->data['CustomTable']['name'];
                         
                         unset($this->request->data['History']);
-                        $data = array($this->request->data,$table_name,$friendlyName,$defaultfield);
+                        $generationRequest = $this->_date_range_generation_request($this->request->data);
+                        $data = array($generationRequest,$table_name,$friendlyName,$defaultfield);
 
                         $result = $this->curl('post','custom_forms', 'create',$data);
                         $result = json_decode($result,true);
@@ -2402,7 +2494,8 @@ class CustomTablesController extends AppController {
                 $this->CustomTable->id = $childTableId;
                 
                 $customTable['CustomTable']['has_many_existing'] = json_encode($hasMany);
-                $data = array($this->request->data,$table_name,$friendlyName,$defaultfield,$customTable);
+                $generationRequest = $this->_date_range_generation_request($this->request->data);
+                $data = array($generationRequest,$table_name,$friendlyName,$defaultfield,$this->_date_range_generation_request($customTable));
                 $result = $this->curl('post','custom_forms','create_child',$data);
                 $result = json_decode($result,true);
                 
@@ -2742,6 +2835,16 @@ class CustomTablesController extends AppController {
         }        
         
     }
+    private function _normalize_submit_auth_required() {
+        $table = &$this->request->data['CustomTable'];
+        if (!array_key_exists('submit_auth_required', $table)) return;
+        $required = in_array($table['submit_auth_required'], array(1, '1', true), true);
+        if ($required && !$this->CustomTable->hasField('submit_auth_required')) {
+            throw new BadRequestException(__('Install the submit password database update before enabling this setting.'));
+        }
+        $table['submit_auth_required'] = (int)$required;
+    }
+
     private function _prepare_recreate_password() {
         $table = &$this->request->data['CustomTable'];
         $password = $table['password'] ?? '';
@@ -2764,6 +2867,236 @@ class CustomTablesController extends AppController {
         $this->Session->write($key, $grant);
     }
 
+    private function _prepare_field_conversions($id) {
+        $fields =& $this->request->data['CustomTableFields'];
+        if (!is_array($fields)) return array();
+        $requested = array_filter($fields, function ($field) {
+            return !empty($field['convert_to_linked']);
+        });
+        foreach ($fields as &$field) {
+            unset($field['convert_to_linked'], $field['convert_dropdown_type']);
+        }
+        unset($field);
+        if (!$requested) return array();
+
+        $table = $this->CustomTable->find('first', array(
+            'recursive' => -1,
+            'conditions' => array('CustomTable.id' => $id, 'CustomTable.company_id' => $this->Session->read('User.company_id'))
+        ));
+        $posted = $this->request->data['CustomTable'];
+        if (!$table || ($posted['id'] ?? null) !== $id || ($posted['table_name'] ?? null) !== $table['CustomTable']['table_name']
+            || !preg_match('/^[a-zA-Z0-9_]+$/D', $posted['table_name'])
+            || (string)($posted['custom_table_id'] ?? '') !== (string)($table['CustomTable']['custom_table_id'] ?? '')) {
+            throw new BadRequestException(__('Invalid conversion table.'));
+        }
+        $stored = array_column(json_decode($table['CustomTable']['fields'], true) ?: array(), null, 'field_name');
+        $available = $this->_rebuild_linked_tos();
+        $changes = array();
+        $convertedFields = array();
+
+        foreach ($requested as $key => $field) {
+            $name = isset($field['old_field_name']) ? $field['old_field_name'] : '';
+            if (!is_string($name)) throw new BadRequestException(__('Invalid conversion field.'));
+            $linked = $field['convert_to_linked'];
+            $original = isset($stored[$name]) ? $stored[$name] : array();
+            if (!is_string($linked) || !isset($available[$linked]) || !preg_match('/^[a-zA-Z0-9_]+$/D', $name)
+                || ($field['field_name'] ?? null) !== $name || $this->_clean_field_names($name) !== $name
+                || in_array($name, $this->reserved_fields, true) || isset($changes[$name])
+                || !empty($original['default_field']) || !empty($field['default_field']) || !empty($field['drop'])
+                || empty($original['data_type']) || !in_array($original['data_type'], array('text', 'textarea'), true)) {
+                throw new BadRequestException(__('This field cannot be converted. Reload the form and check the linked table.'));
+            }
+            foreach ($fields as $otherKey => $other) {
+                if ($otherKey !== $key && ($this->_clean_field_names($other['field_name']) === $name
+                    || (!empty($other['old_field_name']) && $other['old_field_name'] === $name))) {
+                    throw new BadRequestException(__('The conversion field name must be unique.'));
+                }
+            }
+
+            $this->loadModel($linked);
+            $display = $this->$linked->displayField;
+            if (!$this->$linked->hasField($this->$linked->primaryKey)
+                || (!$this->$linked->hasField($display) && !$this->$linked->isVirtualField($display))) {
+                throw new BadRequestException(__('Choose a linked table with a record ID and display field.'));
+            }
+
+            $targetType = $field['convert_dropdown_type'] ?? ($original['data_type'] === 'textarea' ? 'dropdown-m' : 'dropdown-s');
+            if (!in_array($targetType, array('dropdown-s', 'dropdown-m'), true)
+                || ($original['data_type'] === 'textarea' && $targetType !== 'dropdown-m')) {
+                throw new BadRequestException(__('Invalid dropdown type for this field.'));
+            }
+            $multiple = $targetType === 'dropdown-m';
+            unset($field['convert_to_linked'], $field['convert_dropdown_type']);
+            $convertedFields[$name] = array_replace($field, array(
+                'linked_to' => $linked,
+                'data_type' => $targetType,
+                'display_type' => $multiple ? 4 : 3,
+                'field_type' => $multiple ? 1 : 0,
+                'length' => $multiple ? 0 : 36,
+                'old_field_name' => '',
+                'new' => 0
+            )) + array(
+                'showdocs' => 0,
+                'showdocs_mode' => 0,
+                'showdocs_copy' => 0
+            );
+            $fields[$key] = $convertedFields[$name];
+            $changes[$name] = $multiple ? 'TEXT' : 'VARCHAR(36)';
+        }
+
+        $layoutTypes = array('break', 'comments', 'belogsTos', 'linked_documents');
+        $storedColumns = array_filter($stored, function ($field) use ($layoutTypes) {
+            return !in_array($field['data_type'] ?? '', $layoutTypes, true)
+                && strpos($field['field_name'], 'linked_documents') !== 0;
+        });
+        $submitted = array();
+        foreach ($fields as $field) {
+            $name = $this->_clean_field_names($field['field_name'] ?? '');
+            if (in_array($field['data_type'] ?? '', $layoutTypes, true) && !isset($storedColumns[$name])) continue;
+            $original = $storedColumns[$name] ?? null;
+            if (!$original || isset($submitted[$name]) || !empty($field['drop'])
+                || (!empty($field['old_field_name']) && $field['old_field_name'] !== $name)
+                || (!isset($changes[$name]) && (($field['data_type'] ?? '') !== $original['data_type']
+                    || (int)($field['field_type'] ?? 0) !== (int)($original['field_type'] ?? 0)
+                    || (int)($field['length'] ?? 0) !== (int)($original['length'] ?? 0)
+                    || !empty($field['mandatory'] ?? $field['mandetory'] ?? 0)
+                        !== !empty($original['mandatory'] ?? $original['mandetory'] ?? 0)))) {
+                throw new BadRequestException(__('Save other column changes before converting fields.'));
+            }
+            $submitted[$name] = true;
+        }
+        if (array_diff_key($storedColumns, $submitted)) {
+            throw new BadRequestException(__('Save other column changes before converting fields.'));
+        }
+
+        // The builder indexes existing fields in saved order. Moving a settings
+        // panel or prepending its conversion input changes the POST key order.
+        ksort($fields, SORT_NUMERIC);
+        $this->request->data['linkedTosWithDisplay'] = json_encode($this->_returnDetaultField($fields));
+        return array('table' => $table['CustomTable'], 'columns' => $changes, 'fields' => $convertedFields);
+    }
+
+    private function _conversion_code_is_valid($result, $child) {
+        if (empty($result['controller']) || empty($result['model']) || empty($result['formFile'])) return false;
+        $forms = json_decode($result['formFile'], true);
+        if (empty($forms['add']) || empty($forms['edit'])) return false;
+        $views = $child
+            ? array_intersect_key($result, array_flip(array('index', 'api', 'xml', 'parentModelFile')))
+            : json_decode(isset($result['viewFile']) ? $result['viewFile'] : '', true);
+        if (!is_array($views) || empty($views['index'])) return false;
+        try {
+            foreach (array_merge(array($result['controller'], $result['model']), array_values($forms), array_values($views)) as $code) {
+                if (!is_string($code)) return false;
+                token_get_all($code, TOKEN_PARSE);
+            }
+        } catch (ParseError $e) {
+            CakeLog::write('error', 'Generated field conversion code could not be parsed: ' . $e->getMessage());
+            return false;
+        }
+        return true;
+    }
+
+    private function _apply_field_conversions($conversion) {
+        $table = $conversion['table'];
+        $db = $this->CustomTable->getDataSource();
+        $tableSql = $db->name($table['table_name']);
+        $metadataSql = $db->fullTableName($this->CustomTable);
+        $metadataSchema = $this->CustomTable->schema();
+        $columns = array_map(array($db, 'name'), array_keys($conversion['columns']));
+        $directory = APP . 'field-conversion-backups';
+        $backup = null;
+        $file = null;
+        $locked = false;
+        $metadataSaved = false;
+        $altered = false;
+
+        try {
+            if (!is_dir($directory) && !@mkdir($directory, 0700) && !is_dir($directory)) {
+                throw new RuntimeException('Cannot create the field conversion backup directory.');
+            }
+            $backup = $directory . DS . $table['table_name'] . '-' . gmdate('Ymd-His') . '-' . bin2hex(random_bytes(8)) . '.jsonl';
+            $file = fopen($backup, 'xb');
+            if (!$file || !chmod($backup, 0600)) throw new RuntimeException('Cannot secure the field conversion backup.');
+
+            // Lock both tables so the backup includes every value up to the schema change
+            // and a second conversion cannot act on the same saved definition.
+            if ($db->execute("LOCK TABLES $tableSql WRITE, $metadataSql WRITE") === false) {
+                throw new RuntimeException('Cannot lock the conversion tables.');
+            }
+            $locked = true;
+            $current = $db->execute("SELECT fields FROM $metadataSql WHERE id = ?", array(), array($table['id']));
+            $currentFields = $current ? $current->fetchColumn() : false;
+            if ($current) $current->closeCursor();
+            if ($currentFields !== $table['fields']) {
+                throw new RuntimeException('The form changed while preparing the conversion. Reload the form.');
+            }
+
+            $rows = $db->execute('SELECT `id`, ' . implode(', ', $columns) . " FROM $tableSql");
+            if (!$rows) throw new RuntimeException('Cannot read the original field values.');
+            while (($row = $rows->fetch(PDO::FETCH_ASSOC)) !== false) {
+                $line = json_encode($row, JSON_THROW_ON_ERROR) . "\n";
+                if (fwrite($file, $line) !== strlen($line)) throw new RuntimeException('Cannot write the field conversion backup.');
+            }
+            $rows->closeCursor();
+            if (!fflush($file) || (function_exists('fsync') && !fsync($file))) throw new RuntimeException('Cannot flush the field conversion backup.');
+            fclose($file);
+            $file = null;
+
+            // Persist the normal model fields without callbacks while tables are locked.
+            // Restore the previous metadata if the atomic ALTER statement fails.
+            $updated = array_intersect_key($this->request->data['CustomTable'], $metadataSchema, $table);
+            unset($updated['id'], $updated['created'], $updated['created_by']);
+            $updated['modified'] = date('Y-m-d H:i:s');
+            $updated['modified_by'] = $this->Session->read('User.id');
+            $set = array();
+            foreach (array_keys($updated) as $key) $set[] = $db->name($key) . ' = ?';
+            $updateSql = "UPDATE $metadataSql SET " . implode(', ', $set) . ' WHERE id = ?';
+            if ($db->execute($updateSql, array(), array_merge(array_values($updated), array($table['id']))) === false) {
+                throw new RuntimeException('Cannot save the converted form definition.');
+            }
+            $metadataSaved = true;
+
+            $alter = array();
+            foreach ($conversion['columns'] as $column => $type) {
+                $column = $db->name($column);
+                $alter[] = "DROP COLUMN $column";
+                $alter[] = "ADD COLUMN $column $type NULL";
+            }
+            if ($db->execute("ALTER TABLE $tableSql " . implode(', ', $alter)) === false) {
+                throw new RuntimeException('Cannot recreate the converted columns.');
+            }
+            $altered = true;
+            $this->CustomTable->id = $table['id'];
+        } catch (Throwable $e) {
+            if ($metadataSaved && !$altered) {
+                $previous = array_intersect_key($table, $updated);
+                $previous = array_replace($updated, $previous);
+                try {
+                    if ($db->execute($updateSql, array(), array_merge(array_values($previous), array($table['id']))) === false) {
+                        throw new RuntimeException('Metadata restore returned false.');
+                    }
+                } catch (Exception $restoreError) {
+                    CakeLog::write('error', 'Field conversion metadata restore failed for ' . $table['id'] . ': ' . $restoreError->getMessage());
+                }
+            }
+            CakeLog::write('error', 'Field conversion failed: ' . $e->getMessage());
+            $message = __('Field conversion failed. Reload the form before trying again.');
+            if ($this->_ajax_generation_response(false, $message, 409)) return false;
+            throw new BadRequestException($message);
+        } finally {
+            if ($locked) {
+                try {
+                    $db->execute('UNLOCK TABLES');
+                } catch (Throwable $unlockError) {
+                    CakeLog::write('error', 'Field conversion table unlock failed: ' . $unlockError->getMessage());
+                }
+            }
+            if (is_resource($file)) fclose($file);
+            if (!$metadataSaved && $backup && is_file($backup)) unlink($backup);
+        }
+        return basename($backup);
+    }
+
     public function recreate($id = null,$skip = false, $data = null) {
         $this->_clear_cake_cache();
         if($this->Session->read('User.is_mr') == false && !$this->_is_super_user()){
@@ -2779,9 +3112,22 @@ class CustomTablesController extends AppController {
             $newPasswordHash = null;
             if (!$skip) {
                 try {
+                    $this->_normalize_submit_auth_required();
                     $newPasswordHash = $this->_prepare_recreate_password();
                 } catch (BadRequestException $e) {
                     if ($this->_ajax_generation_response(false, $e->getMessage(), 400)) return $this->response;
+                    $this->Session->setFlash($e->getMessage());
+                    return $this->redirect(array('action' => 'recreate', $id) + $this->request->params['named']);
+                }
+            }
+
+            $conversion = array();
+            $conversionBackup = null;
+            if (!$skip) {
+                try {
+                    $conversion = $this->_prepare_field_conversions($id);
+                } catch (BadRequestException $e) {
+                    if ($this->_ajax_generation_response(false, $e->getMessage(), 422)) return $this->response;
                     $this->Session->setFlash($e->getMessage());
                     return $this->redirect(array('action' => 'recreate', $id) + $this->request->params['named']);
                 }
@@ -2829,7 +3175,7 @@ class CustomTablesController extends AppController {
                     $belongsTo[$fields['field_name']] = $fields['linked_to'];
                 }
             }
-            $sqlresult = $this->_add_new_table($table_name,$defaultfield,null,$toDrop);
+            if (!$conversion) $sqlresult = $this->_add_new_table($table_name,$defaultfield,null,$toDrop);
             
             if(is_array($newFields)){
                 $this->request->data['CustomTable']['fields'] = json_encode($newFields);    
@@ -2843,21 +3189,9 @@ class CustomTablesController extends AppController {
 
             $this->request->data['CustomTable']['belongs_to'] = json_encode($belongsTo);
             $belongsTo = null;
-            if ($this->CustomTable->save($this->request->data,false)) {
-                $this->_refresh_recreate_password_grant($id, $newPasswordHash);
+            if ($conversion || $this->CustomTable->save($this->request->data,false)) {
+                if (!$conversion) $this->_refresh_recreate_password_grant($id, $newPasswordHash);
 
-                // update approval process 
-                $this->loadModel('ApprovalProcess');
-                $apprpvalProcess = $this->ApprovalProcess->find('first',array('conditions'=>array('ApprovalProcess.id'=>$this->request->data['CustomTable']['approval_process_id'])));
-                if($apprpvalProcess){
-                    $applicableTos = json_decode($apprpvalProcess['ApprovalProcess']['applicable_to'],true);
-                    if(!in_array($this->request->data['CustomTable']['id'], $applicableTos)){
-                        $applicableTos[] = $this->request->data['CustomTable']['id'];
-                        $apprpvalProcess['ApprovalProcess']['applicable_to'] = json_encode($applicableTos);
-                        $this->ApprovalProcess->create();
-                        $this->ApprovalProcess->save($apprpvalProcess,false);
-                    }
-                }
                 unset($this->request->data['History']);
                 unset($this->request->data['CustomTable']['pre_fields']);
                 
@@ -2882,10 +3216,10 @@ class CustomTablesController extends AppController {
                 }
 
                 // run update quieries
-                $sqlresult = $this->_add_new_table($table_name,$defaultfield,null,$this->request->data['CustomTableFields'],true);
+                if (!$conversion) $sqlresult = $this->_add_new_table($table_name,$defaultfield,null,$this->request->data['CustomTableFields'],true);
                 $findChilds = $this->CustomTable->find('all',array(
                     'conditions'=>array(
-                        'CustomTable.custom_table_id'=>$this->CustomTable->id
+                        'CustomTable.custom_table_id'=>$id
                     ),
                     'recursive'=>-1,
                     'fields'=>array(
@@ -2904,7 +3238,8 @@ class CustomTablesController extends AppController {
                     }                    
                 }
                 
-                $data = array($this->request->data,$table_name,$friendlyName,$defaultfield,json_encode($hasMany));
+                $generationRequest = $this->_date_range_generation_request($this->request->data);
+                $data = array($generationRequest,$table_name,$friendlyName,$defaultfield,json_encode($hasMany));
                 $result = $this->curl('post','custom_forms','create',$data);
                 $result = json_decode($result,true);
                 
@@ -2927,7 +3262,7 @@ class CustomTablesController extends AppController {
                             $result['formFile'] = json_encode($generatedForms);
                         }
                     }
-                    if (!$this->_generated_code_is_safe($result)) {
+                    if (!$this->_generated_code_is_safe($result) || ($conversion && !$this->_conversion_code_is_valid($result, false))) {
                         $message = __('API returned invalid linked-field PHP. Existing MVC files were not overwritten.');
                         CakeLog::write('error', $message . ' Table: ' . $table_name);
                         if ($skip == true) throw new InternalErrorException($message);
@@ -2935,6 +3270,12 @@ class CustomTablesController extends AppController {
                         if ($this->_ajax_generation_response(false, $message, 502)) return $this->response;
                         $this->redirect(array('action' => 'recreate', $this->request->data['CustomTable']['id']));
                     }
+                    if ($conversion) {
+                        $conversionBackup = $this->_apply_field_conversions($conversion);
+                        if (!$conversionBackup) return $this->response;
+                        $this->_refresh_recreate_password_grant($id, $newPasswordHash);
+                    }
+
                     if($result['controller']){
                         $controller_file_name = Inflector::pluralize(Inflector::Classify($table_name)) . 'Controller.php';
                         $folder = APP . 'Controller';
@@ -2997,9 +3338,24 @@ class CustomTablesController extends AppController {
                 }
 
                 $this->_clear_cake_cache();
+                // update approval process
+                $this->loadModel('ApprovalProcess');
+                $apprpvalProcess = $this->ApprovalProcess->find('first',array('conditions'=>array('ApprovalProcess.id'=>$this->request->data['CustomTable']['approval_process_id'])));
+                if($apprpvalProcess){
+                    $applicableTos = json_decode($apprpvalProcess['ApprovalProcess']['applicable_to'],true);
+                    if(!in_array($this->request->data['CustomTable']['id'], $applicableTos)){
+                        $applicableTos[] = $this->request->data['CustomTable']['id'];
+                        $apprpvalProcess['ApprovalProcess']['applicable_to'] = json_encode($applicableTos);
+                        $this->ApprovalProcess->create();
+                        $this->ApprovalProcess->save($apprpvalProcess,false);
+                    }
+                }
                 if($skip == false) {
                     if ($this->_show_approvals()) $this->_save_approvals($this->CustomTable->id);
                     $message = __('Form updated successfully');
+                    if ($conversionBackup) {
+                        $message .= ' ' . __('Previous values saved in app/field-conversion-backups/%s.', $conversionBackup);
+                    }
                     $this->Session->setFlash($message);
                     if ($this->_ajax_generation_response(true, $message)) return $this->response;
                     $this->redirect(array('action' => 'recreate',$this->request->data['CustomTable']['id']));    
@@ -3078,7 +3434,7 @@ class CustomTablesController extends AppController {
         }
     }
     
-    public function _get_hasManies($data = null) {
+    public function _get_hasManies($data = null, $save = true) {
         $parent = $this->CustomTable->find('first', array('conditions' => array('CustomTable.id' => $data['CustomTable']['custom_table_id'])));
         if ($parent) {
             
@@ -3089,9 +3445,11 @@ class CustomTablesController extends AppController {
         }
         $existingHasManies[] = array('table_name' => $data['CustomTable']['table_name'], 'friendly_name' => $data['CustomTable']['name'], 'table_version' => $data['CustomTable']['table_version']);
         $existingHasManies = array_unique($existingHasManies, SORT_REGULAR);
-        $this->CustomTable->read(null, $parent['CustomTable']['id']);
-        $this->CustomTable->set('has_many', json_encode($existingHasManies));
-        $this->CustomTable->save();        
+        if ($save) {
+            $this->CustomTable->read(null, $parent['CustomTable']['id']);
+            $this->CustomTable->set('has_many', json_encode($existingHasManies));
+            $this->CustomTable->save();
+        }
         return $existingHasManies;
     }
     
@@ -3143,6 +3501,18 @@ class CustomTablesController extends AppController {
                 return;
             }
             $this->request->data['CustomTable']['custom_table_id'] = $parentTableId;
+            $conversion = array();
+            $conversionBackup = null;
+            if (!$skip) {
+                try {
+                    $conversion = $this->_prepare_field_conversions($id);
+                } catch (BadRequestException $e) {
+                    if ($this->_ajax_generation_response(false, $e->getMessage(), 422)) return $this->response;
+                    $this->Session->setFlash($e->getMessage());
+                    return $this->redirect(array('action' => 'recreate_child', $id) + $this->request->params['named']);
+                }
+            }
+
             
             foreach ($this->request->data['CustomTableFields'] as $chkd) {
                 if ($chkd['field_name']) $chkarray[] = $chkd['field_name'];
@@ -3154,7 +3524,10 @@ class CustomTablesController extends AppController {
 			$preFields = !empty($this->request->data['CustomTable']['pre_fields']) ? json_decode($this->request->data['CustomTable']['pre_fields'], true) : array();
 			$currentFieldNames = array();
 			foreach((array)$this->request->data['CustomTableFields'] as $currentField){
-				if(!empty($currentField['field_name'])) $currentFieldNames[$currentField['field_name']] = true;
+                if (!empty($currentField['field_name'])) $currentFieldNames[$currentField['field_name']] = true;
+                if (($currentField['data_type'] ?? '') === 'date-range' && !empty($currentField['old_field_name'])) {
+                    $currentFieldNames[$currentField['old_field_name']] = true;
+                }
 			}
 			foreach((array)$preFields as $preField){
 				$preFieldName = !empty($preField['field_name']) ? $preField['field_name'] : '';
@@ -3202,7 +3575,7 @@ class CustomTablesController extends AppController {
             $this->request->data['CustomTable']['belongs_to'] = json_encode($belongsTo);
             $belongsTo = null;
 
-            $sqlresult = $this->_add_new_table($table_name,$defaultfield,null,$toDrop);
+            if (!$conversion) $sqlresult = $this->_add_new_table($table_name,$defaultfield,null,$toDrop);
             
             if(is_array($newFields)){
                 $this->request->data['CustomTable']['fields'] = json_encode($newFields);    
@@ -3233,19 +3606,20 @@ class CustomTablesController extends AppController {
 
             $this->CustomTable->create();
             
-            if ($this->CustomTable->save($this->request->data,false)) {
-                $this->_refresh_recreate_password_grant($id, $newPasswordHash);
+            if ($conversion || $this->CustomTable->save($this->request->data,false)) {
+                if (!$conversion) $this->_refresh_recreate_password_grant($id, $newPasswordHash);
                 unset($this->request->data['History']);
                 unset($this->request->data['CustomTable']['pre_fields']);
                 
                 $friendlyName = $this->request->data['CustomTable']['name'];
                 $table_name_version = $this->request->data['CustomTable']['table_name'];
                 
-                $hasManyExisting = $this->_get_hasManies($this->request->data);
+                $hasManyExisting = $this->_get_hasManies($this->request->data, !$conversion);
                 
                 // recreate                
                 $customTable['CustomTable']['has_many_existing'] = json_encode($hasManyExisting);
-                $data = array($this->request->data,$table_name,$friendlyName,$defaultfield,$customTable);
+                $generationRequest = $this->_date_range_generation_request($this->request->data);
+                $data = array($generationRequest,$table_name,$friendlyName,$defaultfield,$this->_date_range_generation_request($customTable));
                 
                 $result = $this->curl('post','custom_forms','create_child',$data);
                 $result = json_decode($result,true);
@@ -3282,7 +3656,7 @@ class CustomTablesController extends AppController {
                 }else{
                     $result = json_decode($result['response']['finalResult'],true);
                     if($this->_moduleRuleRebuild && (!is_array($result) || empty($result['controller']) || empty($result['model']) || empty($result['formFile']))) throw new InternalErrorException(__('The API returned incomplete generated form files.'));
-                    if (!$this->_generated_code_is_safe($result)) {
+                    if (!$this->_generated_code_is_safe($result) || ($conversion && !$this->_conversion_code_is_valid($result, true))) {
                         $message = __('API returned invalid linked-field PHP. Existing MVC files were not overwritten.');
                         CakeLog::write('error', $message . ' Table: ' . $table_name);
                         if ($skip == true) throw new InternalErrorException($message);
@@ -3290,6 +3664,12 @@ class CustomTablesController extends AppController {
                         if ($this->_ajax_generation_response(false, $message, 502)) return $this->response;
                         $this->redirect(array('action' => 'recreate_child', $this->request->data['CustomTable']['id']));
                     }
+                    if ($conversion) {
+                        $conversionBackup = $this->_apply_field_conversions($conversion);
+                        if (!$conversionBackup) return $this->response;
+                        $this->_refresh_recreate_password_grant($id, $newPasswordHash);
+                    }
+
                     if($result['controller']){
                         $controller_file_name = Inflector::pluralize(Inflector::Classify($table_name)) . 'Controller.php';
                         $folder = APP . 'Controller';
@@ -3340,16 +3720,23 @@ class CustomTablesController extends AppController {
                     }                    
                 }                
 
-                $this->CustomTable->create();
-                $this->CustomTable->save($customTable);
+                if ($conversion) {
+                    $this->CustomTable->id = $id;
+                } else {
+                    $this->CustomTable->create();
+                    $this->CustomTable->save($customTable);
+                }
 
-                $sqlresult = $this->_add_new_table($table_name,$defaultfield,$sqld,$this->request->data['CustomTableFields'],true);
+                if (!$conversion) $sqlresult = $this->_add_new_table($table_name,$defaultfield,$sqld,$this->request->data['CustomTableFields'],true);
                 
                 if($skip == true){
 
                 }else{
                     if ($this->_show_approvals()) $this->_save_approvals($this->CustomTable->id);
                     $message = __('Child form updated successfully');
+                    if ($conversionBackup) {
+                        $message .= ' ' . __('Previous values saved in app/field-conversion-backups/%s.', $conversionBackup);
+                    }
                     $this->Session->setFlash($message);
                     if ($this->_ajax_generation_response(true, $message)) return $this->response;
                     $this->redirect(array('action' => 'recreate_child',$this->request->params['pass'][0]));    
@@ -3522,8 +3909,9 @@ class CustomTablesController extends AppController {
         if (!$this->request->is('post') || !in_array($mode, array('view', 'edit'), true)) return $this->response;
 
         $signature = $named['record_signature'] ?? '';
-        $expected = hash_hmac('sha256', "record-document:$companyId:$fileId:$userId:$mode", Configure::read('Security.salt'));
-        if (!is_string($signature) || !hash_equals($expected, $signature)) return $this->response;
+        App::uses('OnlyofficeRecordCallback', 'Lib');
+        $expected = OnlyofficeRecordCallback::signature($companyId, $fileId, $userId, $mode);
+        if ($expected === null || !is_string($signature) || !hash_equals($expected, $signature)) return $this->response;
 
         $data = json_decode($this->request->input(), true);
         $status = (int)($data['status'] ?? 0);
@@ -4856,24 +5244,43 @@ class CustomTablesController extends AppController {
     /** The parent password authorizes only this company's parent and its module forms. */
     protected function _rule_module_tables($id){
         $companyId = $this->Session->read('User.company_id');
-        $root = $this->CustomTable->find('first',array('recursive'=>-1,
-            'conditions'=>array('CustomTable.id'=>$id,'CustomTable.company_id'=>$companyId)));
-        if(empty($root['CustomTable'])) throw new NotFoundException(__('Module not found.'));
-        if(!empty($root['CustomTable']['custom_table_id'])){
-            $root = $this->CustomTable->find('first',array('recursive'=>-1,
-                'conditions'=>array('CustomTable.id'=>$root['CustomTable']['custom_table_id'],'CustomTable.company_id'=>$companyId)));
-            if(empty($root['CustomTable']) || !empty($root['CustomTable']['custom_table_id'])) throw new NotFoundException(__('Parent module not found.'));
+        $active = array('CustomTable.company_id' => $companyId, 'CustomTable.soft_delete' => 0);
+        $ancestors = array();
+        do {
+            if (isset($ancestors[$id])) throw new NotFoundException(__('Parent module not found.'));
+            $ancestors[$id] = true;
+            $row = $this->CustomTable->find('first', array('recursive' => -1,
+                'conditions' => $active + array('CustomTable.id' => $id)));
+            if (empty($row['CustomTable'])) throw new NotFoundException(__('Module form not found.'));
+            $main = $row['CustomTable'];
+            $id = trim((string)$main['custom_table_id']);
+        } while ($id !== '');
+
+        $tables = array($main['id'] => $main);
+        $queue = array($main);
+        for ($index = 0; $index < count($queue); $index++) {
+            $table = $queue[$index];
+            $related = $this->CustomTable->find('all', array('recursive' => -1,
+                'conditions' => $active + array('CustomTable.custom_table_id' => $table['id']),
+                'order' => array('CustomTable.table_version' => 'ASC', 'CustomTable.name' => 'ASC')));
+            if (empty($table['custom_table_id']) && !empty($table['qc_document_id'])) {
+                $documents = $this->CustomTable->find('all', array('recursive' => 0,
+                    'conditions' => $active + array(
+                        'QcDocument.parent_document_id' => $table['qc_document_id'],
+                        'CustomTable.table_type !=' => 2,
+                        'OR' => array('TRIM(CustomTable.custom_table_id)' => '', 'CustomTable.custom_table_id' => null)
+                    ),
+                    'order' => array('QcDocument.title' => 'ASC', 'CustomTable.name' => 'ASC')));
+                $related = array_merge($related, $documents);
+            }
+            foreach ($related as $row) {
+                $child = $row['CustomTable'];
+                if (isset($tables[$child['id']])) continue;
+                $tables[$child['id']] = $child;
+                $queue[] = $child;
+            }
         }
-        $main = $root['CustomTable'];
-        $tables = array($main['id']=>$main);
-        $children = $this->CustomTable->find('all',array('recursive'=>-1,
-            'conditions'=>array('CustomTable.custom_table_id'=>$main['id'],'CustomTable.company_id'=>$companyId)));
-        $documents = empty($main['qc_document_id']) ? array() : $this->CustomTable->find('all',array('recursive'=>0,
-            'conditions'=>array('QcDocument.parent_document_id'=>$main['qc_document_id'],'CustomTable.table_type !='=>2,'CustomTable.company_id'=>$companyId)));
-        foreach(array_merge($children,$documents) as $row){
-            if(!empty($row['CustomTable']['id'])) $tables[$row['CustomTable']['id']]=$row['CustomTable'];
-        }
-        return array('root'=>$main,'tables'=>$tables);
+        return array('root' => $main, 'tables' => $tables);
     }
 
     public function unlock_rule_module($id = null){
@@ -4990,7 +5397,8 @@ class CustomTablesController extends AppController {
         $childDocumentForms = $this->CustomTable->find('all', array(
             'recursive' => 0,
             'fields' => array('CustomTable.id'),
-            'conditions' => array('QcDocument.parent_document_id' => $customTable['CustomTable']['qc_document_id'], 'CustomTable.table_type !=' => 2),
+            'conditions' => array('QcDocument.parent_document_id' => $customTable['CustomTable']['qc_document_id'], 'CustomTable.table_type !=' => 2,
+                'OR' => array('TRIM(CustomTable.custom_table_id)' => '', 'CustomTable.custom_table_id' => null)),
         ));
         $allowedChildDocuments = array();
         foreach ($childDocumentForms as $childDocumentForm) $allowedChildDocuments[$childDocumentForm['CustomTable']['id']] = true;

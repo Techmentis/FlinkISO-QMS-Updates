@@ -106,6 +106,9 @@
                     }
 
                     nextApproverRequired = data.next_approver_required;
+                    if (nextApproverRequired && typeof data.next_step_title === 'string' && data.next_step_title.trim()) {
+                        picker.find('[data-next-approver-label]').text(data.next_step_title);
+                    }
                     picker.toggle(nextApproverRequired);
                     approvers.prop('disabled', !nextApproverRequired).trigger('chosen:updated');
                     if (nextApproverRequired && data.next_step_id) {
@@ -133,6 +136,7 @@
             button.on('click', function () {
                 if (button.prop('disabled')) return;
                 const decision = options.filter(':checked').val();
+                if (options.length && decision === undefined) return;
                 if ((decision === '1' || decision === '3') && !statusReady) {
                     checkStatus();
                     return;
@@ -151,7 +155,6 @@
 
                 error.empty();
                 busy(true);
-                const enabledOptions = options.filter(':enabled').prop('disabled', true);
                 const data = {
                     id: row.commentId,
                     response: response,
@@ -164,41 +167,63 @@
                 } else if (decision !== '1' && decision !== '3' && !replyRecipient.prop('disabled')) {
                     data.to = replyRecipient.val();
                 }
-                $.ajax({
-                    url: config.baseUrl + 'add_response',
-                    type: 'POST',
-                    dataType: 'html',
-                    data: data
-                }).done(function (data, status, xhr) {
-                    const reply = responseMessage(data);
-                    if (!reply.length) {
-                        showError(xhr, config.messages.submitError);
+                function sendResponse(token) {
+                    if (token) data.submit_auth_token = token;
+                    const enabledOptions = options.filter(':enabled').prop('disabled', true);
+                    $.ajax({
+                        url: config.baseUrl + 'add_response',
+                        type: 'POST',
+                        dataType: 'html',
+                        data: data
+                    }).done(function (data, status, xhr) {
+                        const reply = responseMessage(data);
+                        if (!reply.length) {
+                            showError(xhr, config.messages.submitError);
+                            return;
+                        }
+                        const savedStepId = reply.attr('data-saved-approval-step-id');
+                        clearPreview();
+                        if (savedStepId !== undefined) {
+                            steps.removeClass('active').removeAttr('aria-current');
+                            stepWithId(savedStepId).addClass('active').attr('aria-current', 'step');
+                        }
+                        button.remove();
+                        recordSubmit.show();
+                        byId(row.id + '_td_to_update').empty().append(reply);
+                        if (decision === '3' && savedStepId) {
+                            window.setTimeout(function () { window.location.replace(window.location.href); }, 800);
+                        }
+                    }).fail(function (xhr) {
+                        const returnError = decision === '3' && xhr.status === 409;
+                        if (returnError) {
+                            statusReady = false;
+                            clearPreview();
+                        }
+                        const message = returnError || xhr.status === 412 ? responseMessage(xhr.responseText).text() : null;
+                        showError(xhr, message || config.messages.submitError);
+                    }).always(function () {
+                        enabledOptions.prop('disabled', false);
+                        busy(false);
+                    });
+                }
+
+                if (config.submitAuthConfigId) {
+                    const authConfig = window.document.getElementById(config.submitAuthConfigId);
+                    if (!authConfig || !window.PulseSubmitAuth) {
+                        busy(false);
+                        error.text(config.messages.submitError);
                         return;
                     }
-                    const savedStepId = reply.attr('data-saved-approval-step-id');
-                    clearPreview();
-                    if (savedStepId !== undefined) {
-                        steps.removeClass('active').removeAttr('aria-current');
-                        stepWithId(savedStepId).addClass('active').attr('aria-current', 'step');
-                    }
-                    button.remove();
-                    recordSubmit.show();
-                    byId(row.id + '_td_to_update').empty().append(reply);
-                    if (decision === '3' && savedStepId) {
-                        window.setTimeout(function () { window.location.replace(window.location.href); }, 800);
-                    }
-                }).fail(function (xhr) {
-                    const returnError = decision === '3' && xhr.status === 409;
-                    if (returnError) {
-                        statusReady = false;
-                        clearPreview();
-                    }
-                    const message = returnError ? responseMessage(xhr.responseText).text() : null;
-                    showError(xhr, message || config.messages.submitError);
-                }).always(function () {
-                    enabledOptions.prop('disabled', false);
-                    busy(false);
-                });
+                    window.PulseSubmitAuth.request(JSON.parse(authConfig.textContent)).then(function (token) {
+                        if (token) sendResponse(token);
+                        else busy(false);
+                    }, function () {
+                        busy(false);
+                        error.text(config.messages.submitError);
+                    });
+                } else {
+                    sendResponse();
+                }
             });
         });
     };

@@ -64,7 +64,7 @@ echo $this->fetch('script');
 </head>
 <body class="hold-transition skin-blue sidebar-collapse sidebar-mini">
 	<?php
-	if ($this->Session->read('User') && $this->action === 'index') {
+	if ($this->Session->read('User') && in_array($this->action, array('index', 'advance_search', 'quick_search'), true)) {
 		echo $this->Element('control-sidebar');
 	}
 	?>
@@ -91,6 +91,14 @@ echo $this->fetch('script');
 
 			<?php echo $this->fetch('content');?> 			
 			<?php if (!empty($approvalStepRequiredFields)) echo $this->element('approval_step_required_fields'); ?>
+<?php
+if (!empty($recordSubmitAuth['submit_auth_required'])) {
+    $formId = $this->request->action === 'view' ? 'ApprovalViewForm' :
+        Inflector::classify($this->request->controller) . ucfirst($this->request->action) . 'Form';
+    echo $this->element('form_submit_auth', array('tableId' => $recordSubmitAuth['id'], 'purpose' => 'record',
+        'formIds' => array($formId)));
+}
+?>
 			<div class="row"><div class="col-md-12"><div id="load_process"></div> </div></div>
 			<!-- Info boxes -->
 			<!-- /.row -->  

@@ -86,6 +86,44 @@ class AppController  extends Controller {
             && !empty($grant['password_hash']) && hash_equals((string)$table['CustomTable']['password'], (string)$grant['password_hash']);
     }
 
+    private $submitAuthTables = array();
+    private $authenticatedSubmissions = array();
+
+    protected function _submit_auth_table($field, $value) {
+        $companyId = $this->Session->read('User.company_id');
+        if (!$companyId || !is_string($value) || $value === '') return array();
+        if ($field === 'table_name' && !preg_match('/^(tbl|chd)_[a-z0-9_]+$/D', $value)) return array();
+
+        $key = $companyId.':'.$field.':'.$value;
+        if (array_key_exists($key, $this->submitAuthTables)) return $this->submitAuthTables[$key];
+        $this->loadModel('CustomTable');
+        if (!$this->CustomTable->hasField('submit_auth_required')) return array();
+        $table = $this->CustomTable->find('first', array(
+            'recursive' => -1,
+            'fields' => array('CustomTable.id', 'CustomTable.submit_auth_required'),
+            'conditions' => array('CustomTable.'.$field => $value, 'CustomTable.company_id' => $companyId,
+                'CustomTable.soft_delete' => 0)
+        ));
+        return $this->submitAuthTables[$key] = $table['CustomTable'] ?? array();
+    }
+
+    protected function _has_submit_auth($table, $purpose) {
+        if (empty($table['submit_auth_required'])) return true;
+        $scope = $table['id'].':'.$purpose;
+        if (!empty($this->authenticatedSubmissions[$scope])) return true;
+        $token = $this->request->data['submit_auth_token'] ?? '';
+        unset($this->request->data['submit_auth_token']);
+        if (!is_string($token) || !preg_match('/^[a-f0-9]{64}$/D', $token)) return false;
+
+        $key = 'FormSubmissionAuth.grants.'.hash('sha256', $token);
+        $grant = $this->Session->read($key);
+        if (!is_array($grant) || $grant['expires'] < time() || $grant['table_id'] !== $table['id']
+            || $grant['purpose'] !== $purpose || $grant['user_id'] !== $this->Session->read('User.id')
+            || $grant['company_id'] !== $this->Session->read('User.company_id')) return false;
+        $this->Session->delete($key);
+        return $this->authenticatedSubmissions[$scope] = true;
+    }
+
     public function _check_login() {
         $this->_is_super_user();
         Configure::write("files", WWW_ROOT . 'files' . DS . $this->Session->read('User.company_id'));
@@ -93,16 +131,15 @@ class AppController  extends Controller {
         Configure::write("path", WWW_ROOT . 'files' . DS . $this->Session->read('User.company_id') . DS . $this->request->controller);
         Configure::write("url", Router::url('/', true) . 'files/' . $this->Session->read('User.company_id') . '/' . $this->request->controller);
         Configure::write("common_path", 'files' . DS . $this->Session->read('User.company_id') . DS . $this->request->controller);
-        $ignore = array('install_updates', 'register','activate', 'send_otp', 'generate_invoice', 'renew', 'invoices', 'check_invoice_date', 'login', 'logout', 'forgot_password', 'reset_password', 'save_doc','onlyofficechk','save_template','save_rec_doc','save_custom_docs','save_file','get_password_change_remind','opt_check','json','xml','return_user_list');
+        $ignore = array('install_updates', 'register','activate', 'send_otp', 'generate_invoice', 'renew', 'invoices', 'check_invoice_date', 'login', 'logout', 'forgot_password', 'reset_password', 'save_doc','onlyofficechk','save_template','save_rec_doc','save_custom_docs','save_file','get_password_change_remind','opt_check','json','xml','return_user_list','next_step_status');
 
-        $approvalStatusEndpoint = $this->request->controller === 'approval_comments' && $this->action === 'next_step_status';
-        if (!$approvalStatusEndpoint && empty($this->Session->read('User.id')) && !in_array($this->action, $ignore)) {
+        if (empty($this->Session->read('User.id')) && !in_array($this->action, $ignore)) {
             if($this->request->is('ajax'))echo __("Session expired. Please login again.");
             if($this->request->action != 'dashboard') $this->Session->setFlash(__('Login to continue.'));
             $this->redirect(array('controller' => 'users', 'action' => 'login'));
         }else{
-            $ignore = array('install_updates', 'register','activate', 'send_otp', 'generate_invoice', 'renew', 'invoices', 'check_invoice_date', 'login', 'logout', 'forgot_password', 'reset_password', 'save_doc','onlyofficechk','save_template','save_rec_doc','save_custom_docs','save_file','get_password_change_remind','opt_check','json','xml','return_user_list');
-            if (!$approvalStatusEndpoint && empty($this->Session->read('User.id')) && !in_array($this->action, $ignore)) {
+            $ignore = array('install_updates', 'register','activate', 'send_otp', 'generate_invoice', 'renew', 'invoices', 'check_invoice_date', 'login', 'logout', 'forgot_password', 'reset_password', 'save_doc','onlyofficechk','save_template','save_rec_doc','save_custom_docs','save_file','get_password_change_remind','opt_check','json','xml','return_user_list','next_step_status');
+            if (empty($this->Session->read('User.id')) && !in_array($this->action, $ignore)) {
                 try{
                     $this->loadModel('UserSession');
                     $this->UserSession->read(null,$this->Session->read('User.user_session_id'));
@@ -139,6 +176,9 @@ class AppController  extends Controller {
             if($this->action == 'json')$this->_json();
             // $this->_get_approver_list();
             $this->_find_parent();
+            if (in_array($this->action, array('add', 'edit', 'view'), true) && isset($this->{$this->modelClass})) {
+                $this->set('recordSubmitAuth', $this->_submit_auth_table('table_name', $this->{$this->modelClass}->useTable));
+            }
             if(in_array($this->action, array('add', 'edit'), true) && !empty($this->modelClass) && isset($this->{$this->modelClass})){
                 $tableName = $this->{$this->modelClass}->useTable;
                 if(is_string($tableName) && preg_match('/^(tbl|chd)_/', $tableName)){
@@ -161,12 +201,18 @@ class AppController  extends Controller {
                         $actor = $this->_availability_actor($record, $config);
                         $this->set('liveChildTableRules', $childRules);
                         $this->set('availabilityWorkflowStep', $actor['approval_step_id']);
-                        if ($this->action === 'edit' && !empty($record['approval_step_id'])) {
+                        $requiredStepId = $this->action === 'add' ? $actor['approval_step_id'] : ($record['approval_step_id'] ?? '');
+                        if ($requiredStepId !== '') {
                             $this->set('approvalStepRequiredFields',
-                                $this->_approval_step_required_fields($config['fields'], $record['approval_step_id']));
+                                $this->_approval_step_required_fields($config['fields'], $requiredStepId));
                         }
                         if($this->action === 'add'){
                             $this->set('restrictedAddFields', $this->_restricted_add_fields($config['fields']));
+                            if (!empty($this->viewVars['loadLinkedTables']) && !empty($settings['child_documents'])) {
+                                $this->_apply_add_child_document_rules($settings['child_documents'], $config['fields'], $actor);
+                            }
+                        }elseif(strpos((string)$config['fields'], 'approval:respondent') !== false){
+                            $this->set('isCurrentApprovalRespondent', $this->_is_current_approval_respondent($this->modelClass, $record));
                         }
                     }
                 }
@@ -450,10 +496,13 @@ class AppController  extends Controller {
     }
 
     public function beforeFilter() {
+        if ($this->request->controller === 'users' && $this->action === 'authorize_form_submission'
+            && !$this->Session->read('User.id')) return;
         $this->_check_login();
         $this->_applyUserLanguage();
         $this->_guard_readonly_child_delete();
-        if ($this->request->controller === 'users' && $this->action === 'change_language') return;
+        if ($this->request->controller === 'users'
+            && in_array($this->action, array('change_language', 'authorize_form_submission'), true)) return;
         $this->_loadAiConfiguration();
         if($this->Session->read('User')){
             Configure::write("files", WWW_ROOT . 'files' . DS . $this->Session->read('User.company_id'));
@@ -472,15 +521,17 @@ class AppController  extends Controller {
                 ));
             }else{
                 $skip = array('approval_comments','approvals','standards','processes');
-                $ignore = array('install_updates', 'register','activate', 'send_otp', 'generate_invoice', 'renew', 'invoices', 'check_invoice_date','login', 'logout', 'forgot_password', 'reset_password', 'save_doc','access_denied','dashboard','dir_size','get_password_change_remind','last_updated_record','assigned_tasks','get_signatures','download_file','get_signature','save_signature','pull_signature_from_user_id','profile','upload','onlyofficechk', 'save_template',  'save_rec_doc','save_custom_docs','save_file', 'change_password','check_password_validation','check_duplicate','clean_table_names','jwtencode','get_directory_tree','updateaccess','opt_check','json','xml','return_user_list','org_chart');
-                $approvalStatusEndpoint = $this->request->controller === 'approval_comments' && $this->action === 'next_step_status';
-                if(!$approvalStatusEndpoint && !in_array($this->action,$ignore)){
+                $ignore = array('install_updates', 'register','activate', 'send_otp', 'generate_invoice', 'renew', 'invoices', 'check_invoice_date','login', 'logout', 'forgot_password', 'reset_password', 'save_doc','access_denied','dashboard','dir_size','get_password_change_remind','last_updated_record','assigned_tasks','get_signatures','download_file','get_signature','save_signature','pull_signature_from_user_id','profile','upload','onlyofficechk', 'save_template',  'save_rec_doc','save_custom_docs','save_file', 'change_password','check_password_validation','check_duplicate','clean_table_names','jwtencode','get_directory_tree','updateaccess','opt_check','json','xml','return_user_list','org_chart','next_step_status','ping');
+                if(!in_array($this->action,$ignore)){
                     // $this->Session->setFlash(__('Blocked Action: '. $this->request->action), 'default', array('class' => 'alert alert-danger'));
                     $this->_check_access();
                 }
             }
             $skip_track_history = array('check_invoice_dateTue','check_duplicate','dir_size','advance_search','assigned_tasks','index','jwtencode','field_fetch','check_document','code_input_main');
+            $isTemplatePreviewPoll = $this->request->controller === 'pdf_templates' &&
+                $this->action === 'edit' && $this->request->is('get') && !empty($this->request->query['preview_status']);
             if (
+            !$isTemplatePreviewPoll &&
             !in_array($this->action, $skip_track_history) &&
             Inflector::Classify($this->name) != 'App' &&
             Inflector::Classify($this->name) != 'CakeError' &&
@@ -625,7 +676,7 @@ class AppController  extends Controller {
     }
 
     public function _access_redirect($n = null){
-        $ignore = array('install_updates', 'register','activate', 'send_otp', 'generate_invoice', 'renew', 'invoices', 'check_invoice_date','login', 'logout', 'forgot_password', 'reset_password', 'save_doc','access_denied','dashboard','dir_size','get_password_change_remind','last_updated_record','assigned_tasks','get_signatures','download_file','get_signature', 'pull_signature_from_user_id', 'save_signature','profile','upload','onlyofficechk', 'save_template',  'save_rec_doc','save_custom_docs','save_file', 'change_password','check_password_validation','clean_table_names','jwtencode','get_directory_tree','updateaccess','opt_check','generate_dcn_number');
+        $ignore = array('install_updates', 'register','activate', 'send_otp', 'generate_invoice', 'renew', 'invoices', 'check_invoice_date','login', 'logout', 'forgot_password', 'reset_password', 'save_doc','access_denied','dashboard','dir_size','get_password_change_remind','last_updated_record','assigned_tasks','get_signatures','download_file','get_signature', 'pull_signature_from_user_id', 'save_signature','profile','upload','onlyofficechk', 'save_template',  'save_rec_doc','save_custom_docs','save_file', 'change_password','check_password_validation','clean_table_names','jwtencode','get_directory_tree','updateaccess','opt_check','generate_dcn_number','next_step_status');
         if(!in_array($this->action,$ignore)
         && $this->request->controller != 'qc_documents'
         && $this->request->controller != 'custom_tables'
@@ -889,11 +940,7 @@ class AppController  extends Controller {
         }
 
         $namedParams = $this->request->params['named'];
-        $schema = $this->$modelName->schema();
-        if (!is_array($schema)) {
-            return $result;
-        }
-        $modelFields = array_keys($schema);
+        $modelFields = array_keys($this->$modelName->schema());
         $searchFields = array('name','title','document_number','clause','sub-clause','employee_number');
         $displayField = $this->$modelName->displayField;
         if ($displayField && !in_array($displayField, $searchFields)) $searchFields[] = $displayField;
@@ -1095,6 +1142,10 @@ class AppController  extends Controller {
     }
 
     public function _save_approvals($record_id = null) {
+        $table = $this->_submit_auth_table('table_name', $this->{$this->modelClass}->useTable ?? null);
+        if (!$this->_has_submit_auth($table, 'record')) {
+            throw new ForbiddenException(__('Confirm your password before submitting this form.'));
+        }
         $this->loadModel('Approval');
         // get approval cycle
         $model = $this->modelClass;
@@ -3476,6 +3527,9 @@ class AppController  extends Controller {
         ),
         'conditions'=>array(
         'CustomTable.table_type !=' => 2,
+        'CustomTable.soft_delete' => 0,
+        'CustomTable.company_id' => $this->Session->read('User.company_id'),
+        'OR' => array('TRIM(CustomTable.custom_table_id)' => '', 'CustomTable.custom_table_id' => null),
         'QcDocument.parent_document_id' => $this->request->params['named']['qc_document_id'],
         )));
         $t = 0;
@@ -3548,6 +3602,9 @@ class AppController  extends Controller {
         ),
         'conditions'=>array(
         'CustomTable.table_type !=' => 2,
+        'CustomTable.soft_delete' => 0,
+        'CustomTable.company_id' => $this->Session->read('User.company_id'),
+        'OR' => array('TRIM(CustomTable.custom_table_id)' => '', 'CustomTable.custom_table_id' => null),
         'QcDocument.parent_document_id' => $this->request->params['named']['qc_document_id'],
         )));
         $t = 0;
@@ -3618,6 +3675,36 @@ class AppController  extends Controller {
         return $this->Approval->find('count', array('recursive' => -1, 'conditions' => $conditions)) > 0;
     }
 
+    private function _is_current_approval_respondent($modelName, $record){
+        $userId = $this->Session->read('User.id');
+        $companyId = $this->Session->read('User.company_id');
+        if(!$userId || !$companyId || empty($record['id']) || empty($record['approval_step_id'])) return false;
+
+        $this->loadModel('Approval');
+        $conditions = array(
+            'Approval.model_name' => $modelName,
+            'Approval.record' => $record['id'],
+            'Approval.company_id' => $companyId,
+            'Approval.soft_delete' => 0
+        );
+        $latest = $this->Approval->find('first', array(
+            'recursive' => -1,
+            'fields' => array('Approval.approval_cycle'),
+            'conditions' => $conditions,
+            'order' => array('Approval.approval_cycle' => 'DESC')
+        ));
+        if(empty($latest['Approval'])) return false;
+
+        $conditions += array(
+            'Approval.approval_cycle' => $latest['Approval']['approval_cycle'],
+            'Approval.approval_step_id' => $record['approval_step_id'],
+            'Approval.user_id' => $userId,
+            'Approval.approval_mode' => 1,
+            'OR' => array('Approval.approval_status' => 0, 'Approval.approval_status IS NULL')
+        );
+        return $this->Approval->find('count', array('recursive' => -1, 'conditions' => $conditions)) > 0;
+    }
+
     private function _custom_field_editors($field){
         $editors = isset($field['who_can_edit']) ? $field['who_can_edit'] : array();
         for($decodePass = 0; $decodePass < 3 && is_string($editors); $decodePass++){
@@ -3642,7 +3729,7 @@ class AppController  extends Controller {
         }));
     }
 
-    private function _current_user_can_edit_custom_field($field, $record){
+    private function _current_user_can_edit_custom_field($field, $record, $isRespondent = false){
         $editors = $this->_custom_field_editors($field);
         $designations = $this->_custom_field_editor_group($field, 'designations');
         $departments = $this->_custom_field_editor_group($field, 'departments');
@@ -3656,6 +3743,10 @@ class AppController  extends Controller {
         $roleFlags = array('role:publisher'=>'is_publisher', 'role:admin'=>'is_mr', 'role:hod'=>'is_hod');
         foreach($editors as $editor){
             if(!is_string($editor)) continue;
+            if($editor === 'approval:respondent'){
+                if($isRespondent) return true;
+                continue;
+            }
             if(isset($roleFlags[$editor]) && (int)$this->Session->read('User.'.$roleFlags[$editor]) === 1) return true;
             if($editor === 'role:super_admin' && $this->_is_super_user()) return true;
             if(strpos($editor, 'role:') === 0) continue;
@@ -3700,8 +3791,10 @@ class AppController  extends Controller {
         ));
         $fields = !empty($customTable['CustomTable']['fields']) ? json_decode($customTable['CustomTable']['fields'], true) : array();
         if(!is_array($fields)) return;
-        foreach($fields as $field){
-            if(empty($field['field_name']) || $this->_current_user_can_edit_custom_field($field, $existingData)) continue;
+        $isRespondent = strpos($customTable['CustomTable']['fields'], 'approval:respondent') !== false
+            && $this->_is_current_approval_respondent($modelName, $existingData);
+        foreach($this->_physical_date_range_fields($fields) as $field){
+            if(empty($field['field_name']) || $this->_current_user_can_edit_custom_field($field, $existingData, $isRespondent)) continue;
             $fieldName = $field['field_name'];
             if(array_key_exists($fieldName, $existingData)) $submittedData[$fieldName] = $existingData[$fieldName];
             else unset($submittedData[$fieldName]);
@@ -3806,16 +3899,14 @@ class AppController  extends Controller {
     }
 
     private function _enforce_approval_step_field_rules($modelName, $existingRecord = array()){
-        $customTableId = null;
-        if(!empty($this->request->params['named']['custom_table_id'])) $customTableId = $this->request->params['named']['custom_table_id'];
-        if(empty($customTableId) && !empty($this->request->data[$modelName]['custom_table_id'])) $customTableId = $this->request->data[$modelName]['custom_table_id'];
-        if(empty($customTableId) || empty($this->request->data[$modelName])) return;
+        if(empty($this->$modelName->useTable) || empty($this->request->data[$modelName])) return;
 
         $this->loadModel('CustomTable');
         $customTable = $this->CustomTable->find('first', array(
-        'recursive' => -1,
-        'fields' => array('CustomTable.fields'),
-        'conditions' => array('CustomTable.id' => $customTableId)
+            'recursive' => -1,
+            'fields' => array('CustomTable.fields'),
+            'conditions' => array('CustomTable.table_name' => $this->$modelName->useTable,
+                'CustomTable.company_id' => $this->Session->read('User.company_id'))
         ));
         if(empty($customTable['CustomTable']['fields'])) return;
 
@@ -3826,11 +3917,16 @@ class AppController  extends Controller {
 
         $fields = json_decode($customTable['CustomTable']['fields'], true);
         if(!is_array($fields)) return;
+        $protectedFields = array();
+        $fields = $this->_physical_date_range_fields($fields);
         $senderLockCanEdit = null;
+        $isRespondent = $this->action === 'edit' && !empty($existingRecord[$modelName])
+            && strpos($customTable['CustomTable']['fields'], 'approval:respondent') !== false
+            && $this->_is_current_approval_respondent($modelName, $existingRecord[$modelName]);
         foreach($fields as $field){
             if(empty($field['field_name'])) continue;
             $protectField = false;
-            if($this->action == 'edit' && !empty($existingRecord[$modelName]) && !$this->_current_user_can_edit_custom_field($field, $existingRecord[$modelName])) $protectField = true;
+            if($this->action == 'edit' && !empty($existingRecord[$modelName]) && !$this->_current_user_can_edit_custom_field($field, $existingRecord[$modelName], $isRespondent)) $protectField = true;
             if(!empty($stepId) && !empty($field['approval_step_rules'])){
                 $rules = $field['approval_step_rules'];
                 for($decodePass = 0; $decodePass < 3 && is_string($rules); $decodePass++){
@@ -3850,6 +3946,7 @@ class AppController  extends Controller {
             if(!$protectField) continue;
 
             $fieldName = $field['field_name'];
+            $protectedFields[$fieldName] = true;
             if(isset($existingRecord[$modelName]) && array_key_exists($fieldName, $existingRecord[$modelName])){
                 $this->request->data[$modelName][$fieldName] = $existingRecord[$modelName][$fieldName];
             }else{
@@ -3862,6 +3959,7 @@ class AppController  extends Controller {
                 else unset($this->request->data[$modelName][$fieldName]);
             }
         }
+        return $protectedFields;
     }
 
     private function _apply_session_field_defaults($modelName){
@@ -3937,8 +4035,9 @@ class AppController  extends Controller {
         // Legacy assigned processes have NULL publish but are used by the approval engine.
         $conditions = array('ApprovalProcess.company_id'=>$companyId,'ApprovalProcess.soft_delete'=>0,
             'OR'=>array('ApprovalProcess.publish'=>1,'ApprovalProcess.publish IS NULL'));
-        if(!empty($table['approval_process_id'])){
-            $conditions['ApprovalProcess.id'] = $table['approval_process_id'];
+        $processId = trim((string)($table['approval_process_id'] ?? ''));
+        if(!in_array($processId, array('', '0', '-1'), true)){
+            $conditions['ApprovalProcess.id'] = $processId;
             $process = $this->ApprovalProcess->find('first',array('recursive'=>-1,'fields'=>array('ApprovalProcess.id'),'conditions'=>$conditions));
         }else{
             $process = array();
@@ -3997,7 +4096,108 @@ class AppController  extends Controller {
     }
 
     /** Protect data even when a client bypasses the disabled tab controls. */
-    protected function _enforce_readonly_tabs($modelName, $existingRecord = array()){
+    private function _physical_date_range_fields($fields) {
+        $physical = array();
+        foreach ((array)$fields as $field) {
+            if (($field['data_type'] ?? '') !== 'date-range' || empty($field['field_name'])) {
+                $physical[] = $field;
+                continue;
+            }
+            foreach (array('_start', '_end') as $suffix) {
+                $endpoint = $field;
+                $endpoint['field_name'] .= $suffix;
+                $endpoint['display_type'] = 0;
+                $endpoint['mandatory'] = 0;
+                $physical[] = $endpoint;
+            }
+        }
+        return $physical;
+    }
+
+    private function _check_date_ranges($fields, $settings, $action, &$submitted, $existing, $actor, $protected = array()) {
+        $candidate = array_merge($existing, $submitted);
+        $tabs = TabAccessPolicy::decode($settings);
+        $tabs = isset($tabs['tabs']) ? TabAccessPolicy::decode($tabs['tabs']) : $tabs;
+        foreach ($fields as $field) {
+            $name = $field['field_name'] ?? '';
+            if (($field['data_type'] ?? '') !== 'date-range' || $name === '') continue;
+            $tab = $tabs[$field['tab_name'] ?? ''] ?? array();
+            $startKey = $name . '_start';
+            $endKey = $name . '_end';
+            if (!empty($field[$action.'_disabled']) || (isset($protected[$startKey]) || isset($protected[$endKey]))
+                || !TabAccessPolicy::isVisible($tab, $action, $candidate, $fields, $actor)
+                || TabAccessPolicy::isReadonly($tab, $action, $candidate, $fields, $actor)) {
+                foreach (array($startKey, $endKey) as $key) {
+                    if (array_key_exists($key, $existing)) $submitted[$key] = $existing[$key];
+                    else unset($submitted[$key]);
+                }
+                continue;
+            }
+            $dates = array();
+            foreach (array($startKey, $endKey) as $key) {
+                $value = $candidate[$key] ?? '';
+                if (!is_string($value)) return false;
+                $date = trim($value);
+                if ($date !== '') {
+                    $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+                    if (!$parsed || $parsed->format('Y-m-d') !== $date) return false;
+                }
+                $dates[] = $date;
+                if (array_key_exists($key, $submitted)) $submitted[$key] = $date === '' ? null : $date;
+            }
+            list($start, $end) = $dates;
+            $mandatory = !empty($field['mandatory']);
+            $allowOpen = !empty($field['date_range_allow_open']);
+            if ($start === '' && $end === '') {
+                if ($mandatory) return false;
+            } elseif ($start === '' || $end === '') {
+                if ($mandatory || !$allowOpen) return false;
+            } elseif ($start > $end) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private function _check_inline_child_date_ranges($modelName, $existingParent) {
+        foreach (array_keys((array)$this->$modelName->hasMany) as $childModel) {
+            if (empty($this->request->data[$childModel]) || !is_array($this->request->data[$childModel])) continue;
+            $this->loadModel($childModel);
+            if (strpos((string)$this->$childModel->useTable, 'chd_') !== 0) continue;
+            $company = $this->Session->read('User.company_id');
+            $this->loadModel('CustomTable');
+            $child = $this->CustomTable->find('first', array('recursive' => -1, 'conditions' => array(
+                'CustomTable.table_name' => $this->$childModel->useTable, 'CustomTable.company_id' => $company
+            )));
+            $table = $child['CustomTable'] ?? array();
+            if (strpos((string)($table['fields'] ?? ''), '"date-range"') === false) continue;
+            $fields = TabAccessPolicy::decode($table['fields']);
+            foreach ($this->request->data[$childModel] as &$row) {
+                if (!is_array($row) || (empty($row['id']) && !$this->_child_row_has_user_data($row, $table['id']))) continue;
+                $existing = array();
+                if (!empty($row['id']) && !empty($existingParent['id'])) {
+                    $record = $this->$childModel->find('first', array('recursive' => -1, 'conditions' => array(
+                        $childModel.'.id' => $row['id'], $childModel.'.parent_id' => $existingParent['id'],
+                        $childModel.'.company_id' => $company
+                    )));
+                    $existing = $record[$childModel] ?? array();
+                }
+                if (!empty($row['id']) && !$existing) return false;
+                if ($existing) $this->_enforce_child_custom_field_editor_rules($childModel, $row, $existing);
+                $protected = $existing ? array() : $this->_restricted_add_fields($this->_physical_date_range_fields($fields));
+                if (!$this->_check_date_ranges($fields, $table['tab_settings'] ?? array(), $existing ? 'edit' : 'add', $row,
+                    $existing, $this->_availability_actor($existing, $table), $protected)) return false;
+            }
+            unset($row);
+        }
+        return true;
+    }
+
+    private function _is_annexure_add($modelName) {
+        return $this->action === 'add' && $modelName === 'TblAnnexureIChangeControlV1';
+    }
+
+    protected function _enforce_readonly_tabs($modelName, $existingRecord = array(), &$dateRangeConfig = null){
         if(!in_array($this->action, array('add', 'edit'), true) || empty($this->request->data[$modelName])) return;
         App::uses('TabAccessPolicy', 'Lib');
         $this->loadModel('CustomTable');
@@ -4009,10 +4209,12 @@ class AppController  extends Controller {
         if(empty($customTable['CustomTable'])) return;
         $table = $customTable['CustomTable'];
         $this->_guard_configured_child_write($modelName, $table, $existingRecord);
-        $fields = isset($table['fields']) ? $table['fields'] : array();
-        $settings = isset($table['tab_settings']) ? $table['tab_settings'] : array();
+        $logicalFields = TabAccessPolicy::decode($table['fields'] ?? array());
+        $fields = $this->_physical_date_range_fields($logicalFields);
+        $settings = $table['tab_settings'] ?? array();
         $before = isset($existingRecord[$modelName]) ? $existingRecord[$modelName] : array();
         $actor = $this->_availability_actor($before, $table);
+        $dateRangeConfig = array($logicalFields, $settings, $actor);
         // A locked condition field cannot be forged to unlock its own tab.
         // Editable condition fields can change access immediately, as in the browser.
         if($before){
@@ -4053,16 +4255,20 @@ class AppController  extends Controller {
         $context = isset($existingRecord[$modelName]) ? $existingRecord[$modelName] : array();
         $context = array_merge($context, $this->request->data[$modelName]);
         $protectedChildren = TabAccessPolicy::protectedChildTables($fields, $settings, $this->action, $context, $actor);
-        if(!$protectedChildren) return;
+        $required = TabAccessPolicy::requiredFields($fields, $settings, $this->action, $context, $actor,
+            $this->_is_annexure_add($modelName));
+        $required = array_diff_key($required, $protected);
+        if(!$protectedChildren) return $required;
         foreach((array)$this->$modelName->hasMany as $childModel => $association){
             if(!isset($this->request->data[$childModel])) continue;
             $this->loadModel($childModel);
             if(in_array($this->$childModel->useTable, $protectedChildren, true)) unset($this->request->data[$childModel]);
         }
+        return $required;
     }
 
     private function _enforce_new_child_role_fields($modelName){
-        $roles = array('role:publisher', 'role:admin', 'role:super_admin', 'role:hod');
+        $roles = array('role:publisher', 'role:admin', 'role:super_admin', 'role:hod', 'approval:respondent');
         foreach((array)$this->$modelName->hasMany as $childModel => $association){
             if(empty($this->request->data[$childModel]) || !is_array($this->request->data[$childModel])) continue;
             $this->loadModel($childModel);
@@ -4089,6 +4295,23 @@ class AppController  extends Controller {
     /** Child rows can also be deleted through their own generated controller. */
     protected function _guard_readonly_child_delete(){
         if($this->action !== 'delete' || empty($this->modelClass) || !isset($this->{$this->modelClass})) return;
+        $model = $this->{$this->modelClass};
+        if ($model->useTable === 'chd_annexure_i_change_control_child_1_v1s') {
+            $recordId = $this->request->params['pass'][0] ?? null;
+            $userId = $this->Session->read('User.id');
+            $companyId = $this->Session->read('User.company_id');
+            $owned = $recordId && $userId && $companyId && $model->find('count', array(
+                'recursive' => -1,
+                'conditions' => array(
+                    $model->alias . '.id' => $recordId,
+                    $model->alias . '.created_by' => $userId,
+                    $model->alias . '.company_id' => $companyId,
+                ),
+            ));
+            if (!$owned) {
+                throw new ForbiddenException(__('Only the creator can delete this department assessment.'));
+            }
+        }
         App::uses('TabAccessPolicy', 'Lib');
         $this->loadModel('CustomTable');
         $child = $this->CustomTable->find('first', array('recursive' => -1,
@@ -4140,37 +4363,6 @@ class AppController  extends Controller {
         }
     }
 
-    private function _physical_date_range_fields($fields) {
-        $physical = array();
-        foreach ((array)$fields as $field) {
-            if (($field['data_type'] ?? '') !== 'date-range' || empty($field['field_name'])) {
-                $physical[] = $field;
-                continue;
-            }
-            foreach (array('_start', '_end') as $suffix) {
-                $endpoint = $field;
-                $endpoint['field_name'] .= $suffix;
-                $endpoint['display_type'] = 0;
-                $endpoint['mandatory'] = 0;
-                $physical[] = $endpoint;
-            }
-        }
-        return $physical;
-    }
-
-    private function _approval_step_required_fields($fields, $stepId) {
-        $required = array();
-        foreach ($this->_physical_date_range_fields(TabAccessPolicy::decode($fields)) as $field) {
-            $name = $field['field_name'] ?? '';
-            if ($name === '' || empty($field['approval_step_required'])
-                || !in_array((int)($field['display_type'] ?? -1), array(0, 1, 2, 3, 4, 6), true)) continue;
-            $steps = TabAccessPolicy::decode($field['approval_step_required']);
-            if (!in_array($steps[$stepId] ?? null, array(1, '1', true), true)) continue;
-            $required[$name] = base64_decode($field['field_label'] ?? '', true) ?: Inflector::humanize($name);
-        }
-        return $required;
-    }
-
     protected function _custom_record_save_redirect(){
         $named = isset($this->request->params['named']) ? $this->request->params['named'] : array();
         // Editing/approving a record does not necessarily grant table-list access.
@@ -4194,15 +4386,124 @@ class AppController  extends Controller {
         return $target;
     }
 
+    private function _apply_add_child_document_rules($settings, $fields, $actor) {
+        $record = $this->request->data[$this->modelClass] ?? array();
+        $visibleTables = array();
+        foreach ($this->viewVars['loadLinkedTables'] as $table) {
+            $setting = $settings[$table['custom_table_id']] ?? array();
+            if (!TabAccessPolicy::isVisible($setting, 'add', $record, $fields, $actor)) continue;
+            $table['tab_readonly'] = TabAccessPolicy::isReadonly($setting, 'add', $record, $fields, $actor);
+            $visibleTables[] = $table;
+        }
+        $this->set('loadLinkedTables', $visibleTables);
+    }
+
+    private function _approval_step_required_fields($fields, $stepId) {
+        $required = array();
+        foreach ($this->_physical_date_range_fields(TabAccessPolicy::decode($fields)) as $field) {
+            $name = $field['field_name'] ?? '';
+            if ($name === '' || empty($field['approval_step_required'])
+                || !in_array((int)($field['display_type'] ?? -1), array(0, 1, 2, 3, 4, 6), true)) continue;
+            $steps = TabAccessPolicy::decode($field['approval_step_required']);
+            if (!in_array($steps[$stepId] ?? null, array(1, '1', true), true)) continue;
+            $required[$name] = base64_decode($field['field_label'] ?? '', true) ?: Inflector::humanize($name);
+        }
+        return $required;
+    }
+
+    private function _missing_custom_field_labels($fields, $record) {
+        $missing = array();
+        foreach ($fields as $name => $field) {
+            $type = (int)$field['display_type'];
+            $value = $record[$name] ?? null;
+            if (in_array($type, array(2, 4, 6), true) && is_string($value)) {
+                $decoded = json_decode($value, true);
+                if (is_array($decoded)) $value = $decoded;
+            }
+            if ($type === 6 && is_array($value)) {
+                $value = empty($value['error']) ? ($value['name'] ?? '') : '';
+            }
+            $values = is_array($value) ? $value : array($value);
+            $filled = array_filter($values, function ($item) use ($type) {
+                if (!is_scalar($item) || trim((string)$item) === '') return false;
+                return !in_array($type, array(3, 4), true) || (string)$item !== '-1';
+            });
+            if (!$filled) {
+                $label = base64_decode($field['field_label'] ?? '', true);
+                $missing[] = h($label ?: Inflector::humanize($name));
+            }
+        }
+        return $missing;
+    }
+
+    private function _missing_annexure_child_fields($modelName) {
+        $submitted = array_intersect_key($this->request->data, (array)$this->$modelName->hasMany);
+        if (!$submitted) return array();
+
+        $this->loadModel('CustomTable');
+        $tables = $this->CustomTable->find('all', array(
+            'recursive' => -1,
+            'fields' => array('CustomTable.id', 'CustomTable.name', 'CustomTable.table_name',
+                'CustomTable.fields', 'CustomTable.tab_settings', 'CustomTable.approval_process_id'),
+            'conditions' => array('CustomTable.company_id' => $this->Session->read('User.company_id'),
+                'CustomTable.custom_table_id' => $this->request->params['named']['custom_table_id'] ?? null),
+        ));
+        $missing = array();
+        foreach ((array)$tables as $child) {
+            $table = $child['CustomTable'];
+            $alias = Inflector::classify($table['table_name']);
+            if (empty($submitted[$alias]) || !is_array($submitted[$alias])) continue;
+
+            $fields = TabAccessPolicy::decode($table['fields']);
+            $protected = $this->_restricted_add_fields($fields);
+            $actor = $this->_availability_actor(array(), $table);
+            $number = 0;
+            foreach ($submitted[$alias] as $row) {
+                if (!is_array($row) || !$this->_child_row_has_user_data($row, $table['id'])) continue;
+                $number++;
+                $required = TabAccessPolicy::requiredFields($fields, $table['tab_settings'], 'add', $row, $actor, true);
+                foreach (array_diff_key($required, $protected) as $fieldName => $field) {
+                    $value = $row[$fieldName] ?? null;
+                    if (($field['display_type'] ?? null) == 6 && is_array($value) && empty($value['tmp_name'])) {
+                        unset($row[$fieldName]);
+                    }
+                }
+                foreach ($this->_missing_custom_field_labels(array_diff_key($required, $protected), $row) as $label) {
+                    $missing[] = __('%s (row %s) — %s', h($table['name']), $number, $label);
+                }
+            }
+        }
+        return $missing;
+    }
+
+    private function _custom_form_error($modelName, $message) {
+        if ($this->_is_annexure_add($modelName)) {
+            // Generated add views iterate child data as saved rows and load each row by ID.
+            foreach (array_keys((array)$this->$modelName->hasMany) as $alias) {
+                if (!isset($this->request->data[$alias])) continue;
+                $this->request->data[$alias] = array_filter((array)$this->request->data[$alias], function ($row) {
+                    return is_array($row) && !empty($row['id']);
+                });
+            }
+        }
+        $this->Session->setFlash($message, 'default', array('class'=>'alert alert-danger'));
+        return false;
+    }
+
     public function _add(){
         $modelName = $this->modelClass;
         $this->loadModel($modelName);
+        $table = $this->_submit_auth_table('table_name', $this->$modelName->useTable);
+        if (!$this->_has_submit_auth($table, 'record')) {
+            return $this->_custom_form_error($modelName, __('Confirm your password before submitting this form.'));
+        }
         $existingRecord = array();
         if($this->action === 'edit' && !empty($this->request->data[$modelName]['id'])){
             $existingRecord = $this->$modelName->find('first', array('recursive' => -1,
                 'conditions' => array($modelName.'.id' => $this->request->data[$modelName]['id'])));
         }
-        $this->_enforce_readonly_tabs($modelName, $existingRecord);
+        $dateRangeConfig = null;
+        $requiredTabFields = (array)$this->_enforce_readonly_tabs($modelName, $existingRecord, $dateRangeConfig);
         $this->_enforce_new_child_role_fields($modelName);
         $this->_apply_session_field_defaults($modelName);
         foreach($this->request->data[$modelName] as $key => $value){
@@ -4231,7 +4532,28 @@ class AppController  extends Controller {
             $this->request->data[$modelName]['prepared_by'] = $existingRecord[$modelName]['prepared_by'];
         }
 
-        $this->_enforce_approval_step_field_rules($modelName, isset($existingRecord) ? $existingRecord : array());
+        $protectedFields = (array)$this->_enforce_approval_step_field_rules($modelName, $existingRecord);
+        if ($dateRangeConfig) {
+            list($fields, $settings, $actor) = $dateRangeConfig;
+            if (!$this->_check_date_ranges($fields, $settings, $this->action, $this->request->data[$modelName],
+                $existingRecord[$modelName] ?? array(), $actor, $protectedFields)) {
+                return $this->_custom_form_error($modelName,
+                    __('Enter valid dates for each Date Range and ensure the end is on or after the start.'));
+            }
+        }
+        $record = array_merge($existingRecord[$modelName] ?? array(), $this->request->data[$modelName] ?? array());
+        $missing = $this->_missing_custom_field_labels(array_diff_key($requiredTabFields, $protectedFields), $record);
+        if ($this->_is_annexure_add($modelName)) {
+            $missing = array_merge($missing, $this->_missing_annexure_child_fields($modelName));
+        }
+        if ($missing) {
+            return $this->_custom_form_error($modelName, __('Complete the required fields: %s', implode(', ', $missing)));
+        }
+
+        if (!$this->_check_inline_child_date_ranges($modelName, $existingRecord[$modelName] ?? array())) {
+            return $this->_custom_form_error($modelName,
+                __('Enter valid dates for each child Date Range and ensure the end is on or after the start.'));
+        }
 
         if ($this->$modelName->save($this->request->data,false)) {
             $new_record_id = $this->$modelName->id;
@@ -4425,7 +4747,7 @@ class AppController  extends Controller {
             }
             $this->redirect($this->_custom_record_save_redirect());
         } else {
-            $this->Session->setFlash(__('Record could not be saved. Please, try again.'));
+            return $this->_custom_form_error($modelName, __('Record could not be saved. Please, try again.'));
         }
     }
 
@@ -6214,15 +6536,28 @@ class AppController  extends Controller {
     }
 
     public function return_user_list(){
-        $this->autoRender = false;
-        $newoptions = '';
-        $users = $this->_get_user_list();
-        unset($users[$this->Session->read('User.id')]);
-        foreach($users as $userid => $user){
-            $newoptions .= '<option value="'.$userid.'">'.$user.'</option>';
+        $userId = $this->Session->read('User.id');
+        $companyId = $this->Session->read('User.company_id');
+        if (!$userId || !$companyId) {
+            throw new ForbiddenException();
         }
-        echo $newoptions;
-        exit;
+
+        $this->loadModel('User');
+        $users = $this->User->find('list', array(
+            'recursive' => -1,
+            'fields' => array('User.id', 'User.name'),
+            'conditions' => array(
+                'User.company_id' => $companyId,
+                'User.status' => 1,
+                'User.publish' => 1,
+                'User.soft_delete' => 0,
+                'User.id !=' => $userId
+            ),
+            'order' => array('User.name' => 'ASC')
+        ));
+        $this->response->type('json');
+        $this->response->body(json_encode((object)$users));
+        return $this->response;
     }
 
     public function _html_cleanup($html = null){
@@ -6507,16 +6842,12 @@ class AppController  extends Controller {
         $this->User->virtualFields = array(
         'is_hod' => 'select `is_hod` from employees where employees.id LIKE User.employee_id LIMIT 1'
         );
+        $conditions = array($ucon, $deptCon, $bCon, 'User.publish'=>1, 'User.soft_delete'=>0);
+        if ($creator !== null && $creator !== '') $conditions['User.id !='] = $creator;
         $approversList = $this->User->find('list', array(
-        'fields'=>array('User.id','User.name'),
-        'conditions' => array(
-        $ucon,
-        $deptCon,
-        $bCon,
-        'User.publish'=>1,
-        'User.soft_delete'=>0,
-        'User.id !=' => $creator
-        )));
+            'fields'=>array('User.id','User.name'),
+            'conditions'=>$conditions
+        ));
         return $approversList;
     }
 

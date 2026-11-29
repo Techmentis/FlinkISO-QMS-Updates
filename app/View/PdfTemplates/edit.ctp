@@ -6,8 +6,9 @@
 	.childtables li { margin: 5px; padding: 5px; width: 150px; border:1px solid #ccc; width:100% }
 	.preview table{width: 100% !important}
 	.small-title .box-title{font-size: 100% !important}
+	#PdfTemplatePreview { display:block; width:100%; min-height:420px; border:0; }
 </style>
-<?php echo $this->Form->create('PdfTemplate',array('action'=>'edit'),array('class'=>'form-control')) ?>
+<?php echo $this->Form->create('PdfTemplate', array('url' => array('action' => 'edit', $this->request->data['PdfTemplate']['id']))) ?>
 <div class="main">
 	<div class="row">				
 		<?php if($header == false){ ?>
@@ -68,6 +69,8 @@
 		<div class="col-md-4 "><?php echo $this->Form->input('PdfTemplates.Type',array('options'=> $edittype, 'default'=>'Doc', 'class'=>'form-control'));?></div>
 	<?php }?>
 	<div class="col-md-12 col-lg-9">
+		<div id="PdfTemplatePreviewStatus" class="alert alert-info" role="status" hidden></div>
+		<div id="PdfTemplateDocumentEditor">
 
 		<?php
 		$file_path = Configure::read('files') . DS. 'pdf_template' . DS . $this->request->data['PdfTemplate']['id']. 'template.docx';
@@ -79,6 +82,7 @@
 			'placeholderid'=>$placeholderid,
 			'panel_title'=>__('Template Viewer'),
 			'mode'=>'edit',
+			'previewSignature' => $previewSignature,
 			'path'=>$file_path,
 			'file'=>$file,
 			'filetype'=>'docx',
@@ -99,6 +103,7 @@
 		));
 
 		?>	
+		</div>
 		<p><?php echo h(__('Do not add header and footer to the document. Header')); ?> & <?php echo h(__('Footer is generated seperatly and added in runtime')); ?></p>
 	</div>	
 	<div class="col-md-12 col-lg-3 small-title">
@@ -201,127 +206,60 @@
 		</div>
 			
 		<?php }?>
-		<?php 
-	if(!is_array($this->request->data['PdfTemplate']['child_table_fields'])){
-		$existingChildTables =json_decode($this->request->data['PdfTemplate']['child_table_fields'],true);
-	}
-
-	if($existingChildTables){
-		foreach($existingChildTables as $childTables){ 
-			$childTable = json_decode($childTables,true);
-			$childTable['CustomTable']['table_name'] = $childTable['name'];
-			$childTable['CustomTable']['id'] = $childTable['id'];
-			$childTable['CustomTable']['fields'] = explode(',', $childTable['fields']);
-			?>
+		<?php if ($childTables): ?>
+			<h4><?php echo h(__('Child and linked forms')); ?></h4>
+			<p><?php echo h(__('Populated forms appear after the main content unless you paste their placement marker into the document.')); ?></p>
+		<?php endif; ?>
+		<?php foreach ($childTables as $index => $childTable):
+			$child = $childTable['CustomTable'];
+			$listId = 'PdfTemplateChildForm' . $index;
+			$markerId = $listId . 'Marker';
+			$inputId = $listId . 'Fields';
+			$settings = array('id' => $child['id'], 'name' => $child['table_name'], 'fields' => implode(',', $child['orderedFields']) . ',');
+		?>
 			<div class="box box-default collapsed-box">
 				<div class="box-header data-header" data-widget="collapse">
-					<h3 class="box-title"><?php echo $childTable['CustomTable']['table_name'];?></h3>
-						<div class="box-tools pull-right">
-							<button type="button" class="btn btn-box-tool" data-widget="collapse"><i class="fa fa-plus"></i></button>
-						</div>
+					<h3 class="box-title"><?php echo h($child['name']); ?><?php if (!empty($childTable['isLinkedDocument'])): ?> <small><?php echo h(__('Linked form')); ?></small><?php endif; ?></h3>
+					<div class="box-tools pull-right">
+						<button type="button" class="btn btn-box-tool" data-widget="collapse" aria-label="<?php echo h(__('Toggle child form')); ?>"><i class="fa fa-plus"></i></button>
 					</div>
-					<div class="box-body">
-						<div class="panel-body childtables">
-							<ul id="<?php echo $childTable['CustomTable']['table_name'];?>">							
-								<?php foreach($childTable['CustomTable']['fields'] as $cmainField){
-									if($cmainField)echo  '<li class="ui-state-default">'.$cmainField .'</li>';
-								}									
-								?>							
-							</ul>
-					</div>
-					<div class="box-footer">
-						<?php echo h(__('Copy-Paste fields from above in a document where you want the values to be displayed')); ?>
-					</div>
-				</div>
-			</div>
-			<script type="text/javascript">
-				$( "#<?php echo $childTable['CustomTable']['table_name'];?>" ).sortable({
-					revert: true,
-					stop:function(){
-						var str = ''
-						$("#<?php echo $childTable['CustomTable']['table_name'];?> li").each(function(){
-							str = str + this.innerHTML + ',';
-						});
-						<?php 
-						$tbl = '{"id":"'.$childTable['CustomTable']['id'].'","name":"'.$childTable['CustomTable']['table_name'].'"';
-						?>
-
-						$("#PdfTemplateChildTableFields<?php echo $c;?>").val('<?php echo $tbl;?>,"fields":"'+str+'"}');
-					}
-				});
-
-				$().ready(function(){
-					var str = ''
-					$("#<?php echo $childTable['CustomTable']['table_name'];?> li").each(function(){
-						str = str + this.innerHTML + ',';
-					});
-					<?php 
-					$tbl = '{"id":"'.$childTable['CustomTable']['id'].'","name":"'.$childTable['CustomTable']['table_name'].'"';
-					?>
-
-					$("#PdfTemplateChildTableFields<?php echo $c;?>").val('<?php echo $tbl;?>,"fields":"'+str+'"}');
-				})				    
-			</script>
-		<?php $c++; } 
-	}else{
-		$c = 0;
-		foreach($childTables as $childTable){ ?>
-			<div class="box box-default collapsed-box">
-				<div class="box-header data-header" data-widget="collapse">
-					<h3 class="box-title"><?php echo $childTable['CustomTable']['table_name'];?></h3>
-						<div class="box-tools pull-right">
-							<button type="button" class="btn btn-box-tool" data-widget="collapse"><i class="fa fa-plus"></i></button>
-						</div>
 				</div>
 				<div class="box-body childtables">
-					<ul id="<?php echo $childTable['CustomTable']['table_name'];?>">							
-						<?php foreach(json_decode($childTable['CustomTable']['fields'],true) as $cmainField){
-							echo  '<li class="ui-state-default">'.$cmainField['field_name'] .'</li>';
-						}									
-						?>							
+					<label for="<?php echo $markerId; ?>"><?php echo h(__('Placement marker')); ?></label>
+					<input id="<?php echo $markerId; ?>" class="form-control" type="text" readonly value="<?php echo h($child['table_name']); ?>">
+					<button type="button" class="btn btn-default btn-sm" onclick="myFunction('<?php echo $markerId; ?>')"><?php echo h(__('Copy marker')); ?></button>
+					<ul id="<?php echo $listId; ?>">
+						<?php foreach ($child['orderedFields'] as $field): ?>
+							<li class="ui-state-default"><?php echo h($field); ?></li>
+						<?php endforeach; ?>
 					</ul>
+					<?php echo $this->Form->hidden('PdfTemplate.child_table_fields.' . $index, array('id' => $inputId, 'value' => json_encode($settings))); ?>
 				</div>
-				<div class="panel-footer"><strong><?php echo h(__('Note:')); ?></strong> This is a looped table. Values of this table can not be fetched outside this table.
-						<?php echo $this->Form->hidden('PdfTemplate.child_table_fields.'.$c,array('type'=>'text'));?>
-				</div>
-			</div>		
-			<script type="text/javascript">
-				$( "#<?php echo $childTable['CustomTable']['table_name'];?>" ).sortable({
-					revert: true,
-					stop:function(){
-						var str = ''
-						$("#<?php echo $childTable['CustomTable']['table_name'];?> li").each(function(){
-							str = str + this.innerHTML + ',';
-						});
-						<?php 
-						$tbl = '{"id":"'.$childTable['CustomTable']['id'].'","name":"'.$childTable['CustomTable']['table_name'].'"';
-						?>
-
-						$("#PdfTemplateChildTableFields<?php echo $c;?>").val('<?php echo $tbl;?>,"fields":"'+str+'"}');
-					}
-				});
-
-				$().ready(function(){
-					var str = ''
-					$("#<?php echo $childTable['CustomTable']['table_name'];?> li").each(function(){
-						str = str + this.innerHTML + ',';
+			</div>
+			<script>
+				(function () {
+					var list = $('#<?php echo $listId; ?>');
+					list.sortable({
+						revert: true,
+						stop: function () {
+							var input = $('#<?php echo $inputId; ?>');
+							var settings = JSON.parse(input.val());
+							settings.fields = list.children().map(function () {
+								return this.textContent;
+							}).get().join(',') + ',';
+							input.val(JSON.stringify(settings));
+						}
 					});
-					<?php 
-					$tbl = '{"id":"'.$childTable['CustomTable']['id'].'","name":"'.$childTable['CustomTable']['table_name'].'"';
-					?>
-
-					$("#PdfTemplateChildTableFields<?php echo $c;?>").val('<?php echo $tbl;?>,"fields":"'+str+'"}');
-				})				    
+				})();
 			</script>
-		<?php $c++; } 
-	} ?>
+		<?php endforeach; ?>
 
 	</div>
 	</div>
 
 		<div class="col-md-12">
 			<?php 
-			echo $this->Form->submit(__('Save Template'),array('class'=>'btn btn-lg btn-info pull-left'));
+			echo $this->Form->submit(__('Save Template Settings'),array('class'=>'btn btn-lg btn-info pull-left', 'id'=>'PdfTemplateSettingsSave'));
 			echo $this->Form->end();
 			?>	
 		</div>
@@ -329,13 +267,84 @@
 	<div class="row">
 		<div class="col-md-12">
 			<div class="panel panel-default">
-				<div class="panel-heading"><h4><?php echo h(__('Preview')); ?> <small><?php echo h(__('If you do not see the latest changes here, wait a few seconds and refesh the page.')); ?></small></h4></div>
-				<div class="panel-body preview"><?php echo $this->request->data['PdfTemplate']['template'];?></div>
+				<div class="panel-heading"><h4><?php echo h(__('Preview')); ?></h4></div>
+				<div class="panel-body">
+					<iframe id="PdfTemplatePreview" title="<?php echo h(__('Template preview')); ?>" sandbox srcdoc="<?php echo h($previewHtml); ?>"></iframe>
+				</div>
 			</div>			
 		</div>
 	</div>
 </div>
 <script type="text/javascript">
+	(function () {
+		const status = document.getElementById('PdfTemplatePreviewStatus');
+		const editor = document.getElementById('PdfTemplateDocumentEditor');
+		const preview = document.getElementById('PdfTemplatePreview');
+		const save = document.getElementById('PdfTemplateSettingsSave');
+		const form = save.form;
+		const pendingMessage = <?php echo json_encode(__('Please wait, generating preview')); ?>;
+		const readyMessage = <?php echo json_encode(__('Preview updated.')); ?>;
+		const failedMessage = <?php echo json_encode(__('The preview could not be generated. Save again to retry.')); ?>;
+		const url = <?php echo json_encode($this->Html->url(array('action' => 'edit', $this->request->data['PdfTemplate']['id'], '?' => array('preview_status' => 1)))); ?>;
+		let revision = <?php echo json_encode($previewState['status'] === 'generating' ? '' : $previewState['revision']); ?>;
+		let submitting = false;
+
+		function showState(state) {
+			const pending = state === 'generating';
+			if (pending && editor.contains(document.activeElement)) {
+				document.activeElement.blur();
+			}
+			editor.inert = pending;
+			editor.setAttribute('aria-busy', String(pending));
+			preview.setAttribute('aria-busy', String(pending));
+			save.disabled = pending;
+			status.hidden = state === 'idle';
+			status.className = 'alert alert-' + (state === 'failed' ? 'warning' : 'info');
+			status.textContent = pending ? pendingMessage : state === 'failed' ? failedMessage : readyMessage;
+		}
+
+		form.addEventListener('submit', function (event) {
+			if (editor.inert) {
+				event.preventDefault();
+				return;
+			}
+			submitting = true;
+			showState('generating');
+		});
+
+		async function checkPreview() {
+			try {
+				if (document.hidden) return;
+				const response = await fetch(url + '&revision=' + encodeURIComponent(revision), {
+					credentials: 'same-origin',
+					cache: 'no-store'
+				});
+				if (!response.ok) throw new Error('Preview status unavailable');
+				const state = await response.json();
+				if (submitting) return;
+				if (typeof state.html === 'string') {
+					showState('generating');
+					await new Promise(function (resolve) {
+						const timer = window.setTimeout(resolve, 4000);
+						preview.addEventListener('load', function () {
+							window.clearTimeout(timer);
+							resolve();
+						}, { once: true });
+						preview.srcdoc = state.html;
+					});
+				}
+				if (state.status !== 'generating') revision = state.revision;
+				showState(state.status);
+			} catch (error) {
+				if (!submitting && editor.inert) showState('failed');
+			} finally {
+				if (!submitting) window.setTimeout(checkPreview, editor.inert ? 800 : 1500);
+			}
+		}
+
+		showState(<?php echo json_encode($previewState['status']); ?>);
+		checkPreview();
+	})();
 	function myFunction(id) {
 		let copyGfGText = document.getElementById(id);
 		copyGfGText.select();

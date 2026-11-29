@@ -192,3 +192,8 @@ EXECUTE flinkiso_language_seed;
 SET @language_name = 'Deutsch', @language_code = 'deu';
 EXECUTE flinkiso_language_seed;
 DEALLOCATE PREPARE flinkiso_language_seed;
+
+
+-- Pulse approval and form submission settings.
+ALTER TABLE `approval_steps` ADD COLUMN `who_can_approve` VARCHAR(16) NOT NULL DEFAULT 'respondent';
+ALTER TABLE `custom_tables` ADD COLUMN `submit_auth_required` TINYINT(1) NOT NULL DEFAULT 0;

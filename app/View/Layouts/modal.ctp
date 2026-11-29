@@ -20,5 +20,13 @@
 <body>
   <div class="modal-form-content"><?php echo $this->fetch('content'); ?></div>
   <?php if (!empty($approvalStepRequiredFields)) echo $this->element('approval_step_required_fields'); ?>
+<?php
+if (!empty($recordSubmitAuth['submit_auth_required'])) {
+    $formId = $this->request->action === 'view' ? 'ApprovalViewForm' :
+        Inflector::classify($this->request->controller) . ucfirst($this->request->action) . 'Form';
+    echo $this->element('form_submit_auth', array('tableId' => $recordSubmitAuth['id'], 'purpose' => 'record',
+        'formIds' => array($formId)));
+}
+?>
 </body>
 </html>

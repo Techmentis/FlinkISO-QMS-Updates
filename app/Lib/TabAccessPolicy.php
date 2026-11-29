@@ -204,6 +204,25 @@ class TabAccessPolicy {
         return $protected;
     }
 
+    public static function requiredFields($fields, $settings, $action, $record, $actor) {
+        $fields = self::decode($fields);
+        $settings = self::decode($settings);
+        $tabs = isset($settings['tabs']) ? self::decode($settings['tabs']) : $settings;
+        $required = array();
+        foreach ($fields as $field) {
+            $tab = trim((string)($field['tab_name'] ?? ''));
+            if ($tab === '' || $tab === '-1' || empty($field['field_name']) || empty($field['mandatory'])
+                || !in_array((int)($field['display_type'] ?? -1), array(0, 1, 2, 3, 4), true)
+                || !empty($field[$action.'_disabled'])) continue;
+            $setting = $tabs[$tab] ?? array();
+            if (self::isVisible($setting, $action, $record, $fields, $actor)
+                && !self::isReadonly($setting, $action, $record, $fields, $actor)) {
+                $required[$field['field_name']] = $field;
+            }
+        }
+        return $required;
+    }
+
     public static function protectedChildTables($fields, $settings, $action, $record = array(), $actor = array()) {
         $tables = array();
         $settings = self::decode($settings);

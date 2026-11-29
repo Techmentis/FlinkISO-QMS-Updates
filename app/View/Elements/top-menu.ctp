@@ -4,6 +4,7 @@
 	    echo '<li class="fi-ai-nav-item"><a href="#" id="ask_ai_icon" class="tooltip1" aria-controls="load_ai_container" aria-expanded="false" data-toggle="tooltip" data-trigger="hover" data-placement="bottom" title="FlinkISO AI">'. $this->Html->image("ai-svgrepo-com.svg",array("width"=>"20px")).'
 	<span class="sr-only">'.h(__('Open FlinkISO AI')).'</span></a></li>';
 	  }
+  echo $this->element('language_menu');
   if($this->Session->read('User.is_mr') == true){
     echo '<li class="">'.$this->Html->link('<i class="fa fa-cloud-download"></i>'.$update,array('controller'=>'billing','action'=>'update','timestamp'=>date('ymdhis')),array('class'=>'tooltip1','escape'=>false,'data-toggle'=>'tooltip', 'data-trigger'=>'hover', 'data-placement'=>'bottom', 'title'=> __('Updates'))).'</li>';
   }

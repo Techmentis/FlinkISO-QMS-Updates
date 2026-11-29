@@ -91,7 +91,7 @@
                                     ?>
                                 </div>
                                 <div class="col-md-2"><?php echo $this->Html->link(__('Load All Users'),'javascript:void(0);',array(
-                                    'onClick'=>'loadallusers("Approval'.Inflector::Classify($this->request->controller).'UserId_remove")', 'class'=>'btn btn-sm btn-info','style'=>'margin-top:28px'));?> </div>
+                                    'onClick'=>'loadallusers(this)', 'class'=>'btn btn-sm btn-info','style'=>'margin-top:28px'));?> </div>
                                 <div class="col-md-12"><?php echo $this->Form->input('Approval.'.$approvalModel.'.comments',array('id'=>'Approval'.Inflector::Classify($this->request->controller).'Comments','type'=>'textarea', 'rows'=>2, 'class'=>'form-control'));?></div>
                                 <div class="col-md-4"><?php echo $this->Form->input('Approval.'.$approvalModel.'.approval_mode',array('id'=>'Approval'.Inflector::Classify($this->request->controller).'ApprovalMode','type'=>'radio','class'=>'','options'=>array(0=>__('View Only'),1=>__('Edit')),'default'=>1));?></div>
                                 <div class="col-md-4"><?php echo $this->Form->input('Approval.'.$approvalModel.'.approval_type',array('id'=>'Approval'.Inflector::Classify($this->request->controller).'ApprovalType','type'=>'radio','class'=>'','options'=>array(0=>__('All'),1=>__('Any')),'default'=>0));?></div>
@@ -161,7 +161,7 @@
                                 ?>
                             </div>
                             <div class="col-md-2"><?php echo $this->Html->link(__('Load All Users'),'javascript:void(0);',array(
-                                'onClick'=>'loadallusers("Approval'.Inflector::Classify($this->request->controller).'UserId_remove")', 'class'=>'btn btn-sm btn-info','style'=>'margin-top:28px'));?> </div>
+                                'onClick'=>'loadallusers(this)', 'class'=>'btn btn-sm btn-info','style'=>'margin-top:28px'));?> </div>
                             <div class="col-md-12"><?php echo $this->Form->input('Approval.'.$approvalModel.'.comments',array('id'=>'Approval'.Inflector::Classify($this->request->controller).'Comments','type'=>'textarea', $approvalFieldsDispabed, 'rows'=>2, 'class'=>'form-control'));?></div>
                             <div class="col-md-4"><?php echo $this->Form->input('Approval.'.$approvalModel.'.approval_mode',array('id'=>'Approval'.Inflector::Classify($this->request->controller).'ApprovalMode','type'=>'radio','class'=>'','options'=>array(0=>__('View Only'),1=>__('Edit')), 'readonly', 'default'=>$currentStep['ApprovalStep']['approval_mode']));?></div>
 
@@ -278,15 +278,20 @@
                     $('select').chosen();
                 });
 
-                function loadallusers(id){
-                    var id = id.replace(/_remove$/, "");
-                    $.ajax({
-                        url: "<?php echo Router::url('/', true); ?><?php echo $this->request->params['controller'] ?>/return_user_list/",
-                        success: function(data, result) {
-                            $("#"+id).empty().trigger('chosen:updated');
-                            $("#"+id).append(data).trigger('chosen:updated');
-                        },
-                    });
+                function loadallusers(button){
+                    var $recipients = $(button).closest('.row').find('select[id$="UserId"]');
+                    $.getJSON(<?php echo json_encode(Router::url(array('controller'=>$this->request->controller, 'action'=>'return_user_list')), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>)
+                        .done(function(users){
+                            var selected = $recipients.val();
+                            $recipients.empty();
+                            $.each(users, function(id, name){
+                                $recipients.append(new Option(name, id));
+                            });
+                            $recipients.val(selected).trigger('chosen:updated').trigger('change');
+                        })
+                        .fail(function(){
+                            window.alert(<?php echo json_encode(__('Could not load users. Refresh the page and try again.'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>);
+                        });
                 }
 
                 function addapp(){

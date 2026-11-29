@@ -25,44 +25,71 @@
 	.txtfld{width: 96%; border: none; margin: 5px 0; font-family: 'Arial';font-size:120%}
 	.childtables ul { list-style-type: none; margin: 0; padding: 0; margin-bottom: 10px; }
   	.childtables li { margin: 5px; padding: 5px; width: 150px; border:1px solid #ccc; width:100% }  
-  	#return_value_for_dropdown{height: 650px}
+	.pdf-template-fields {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 16px;
+		align-items: start;
+	}
+	.pdf-template-fields > .panel { margin-bottom: 0; }
+	.pdf-template-fields .panel-heading,
+	.pdf-template-fields .childtables li { overflow-wrap: anywhere; }
+	.pdf-template-fields .childtables li { margin: 0 0 5px; width: auto; }
+	@media (min-width: 992px) {
+		.pdf-template-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	}
 </style>
 
-<?php echo $this->Form->create('PdfTemplate',array('action'=>'add'),array('class'=>'form-control')) ?>
+<?php
+$formUrl = array('action' => 'add');
+if ($selectedTableId) {
+	$formUrl[] = $selectedTableId;
+	if ($qcDocumentId) {
+		$formUrl[] = $qcDocumentId;
+	}
+}
+echo $this->Form->create('PdfTemplate', array('url' => $formUrl));
+?>
 <div class="main">
+	<?php if (!$header): ?>
 	<div class="row">
-<?php if($this->request->params['pass'][0] != 'HeaderTemplate'){ ?>
-			<div class="col-md-4"><?php echo $this->Form->input('custom_table_id',array('options'=>$customTables, 'default'=>$this->request->params['pass'][0]));?></div>
-<?php } ?>
-<?php if($this->request->params['pass'][0]){ ?>
+		<div class="col-md-4">
+			<?php echo $this->Form->input('custom_table_id', array('options' => $customTables, 'empty' => __('Select a custom table'), 'value' => $selectedTableId ?: '', 'class' => 'form-control')); ?>
+		</div>
+	</div>
+	<?php endif; ?>
+	<?php if ($selectedTableId): ?>
+	<div class="row">
 		<?php if($header == false){ ?>
 			<?php if(isset($qcDocument) && !empty($qcDocument['QcDocument']['name']))$name = $qcDocument['QcDocument']['name'] .' Template-'.$pdfTemplateCount;
 			else $name = '';?>
 			<div class="col-md-4"><?php echo $this->Form->input('name',array('class'=>'form-control','default'=>$name));?></div>
 			<div class="col-md-4">
-				<?php 
+				<?php
 					$templateType = array('Content','Header');
-					echo $this->Form->input('template_type',array('type'=>'radio', 'onchange'=>'show(this.value)', 'class'=>'radio-input','default'=>0, 'options'=>$templateType));	
+					echo $this->Form->input('template_type',array('type'=>'radio', 'onchange'=>'show(this.value)', 'class'=>'radio-input','default'=>0, 'options'=>$templateType));
+				?>
+			</div>
+		</div>
+		<div class="row">
+			<div class="col-md-2 con">
+				<?php
+					$yesNos = array('Yes','No');
+					echo $this->Form->input('header',array('type'=>'radio', 'class'=>'radio-input','default'=>0,'options'=>$yesNos));
 				?>
 			</div>
 			<div class="col-md-2 con">
-				<?php 
+				<?php
 					$yesNos = array('Yes','No');
-					echo $this->Form->input('header',array('type'=>'radio', 'class'=>'radio-input','default'=>0,'options'=>$yesNos));	
+					echo $this->Form->input('outline',array('type'=>'radio', 'class'=>'radio-input','default'=>1, 'options'=>$yesNos));
 				?>
 			</div>
-			<div class="col-md-2 con">
-				<?php 
-					$yesNos = array('Yes','No');
-					echo $this->Form->input('outline',array('type'=>'radio', 'class'=>'radio-input','default'=>1, 'options'=>$yesNos));	
-				?>
-			</div>					
 			<div class="col-md-2 con"><?php echo $this->Form->input('outline_depth',array('class'=>'form-control','default'=>'2'));?></div>
-			<div class="col-md-2 con"><?php echo $this->Form->input('dpi',array('class'=>'form-control','default'=>'360'));?></div>			
+			<div class="col-md-2 con"><?php echo $this->Form->input('dpi',array('class'=>'form-control','default'=>'360'));?></div>
 			<div class="col-md-2 con"><?php echo $this->Form->input('header_spacing',array('class'=>'form-control','default'=>'0'));?></div>
 			<div class="col-md-2 con"><?php echo $this->Form->input('footer_left',array('class'=>'form-control','default'=>''));?></div>
 		</div>
-		<div class="row">				
+		<div class="row">
 			<div class="col-md-2 con"><?php echo $this->Form->input('footer_center',array('class'=>'form-control','default'=>'Page [page] of [toPage]'));?></div>
 			<div class="col-md-2 con"><?php echo $this->Form->input('footer_font_size',array('class'=>'form-control','default'=>'6'));?></div>
 
@@ -70,27 +97,26 @@
 			<div class="col-md-2 con"><?php echo $this->Form->input('margin_left',array('class'=>'form-control','default'=>'10'));?></div>
 			<div class="col-md-2 con"><?php echo $this->Form->input('margin_right',array('class'=>'form-control','default'=>'10'));?></div>
 			<div class="col-md-2 con"><?php echo $this->Form->input('margin_top',array('class'=>'form-control','default'=>'20'));?></div>
-			
+
+		</div>
+		<div class="row">
 		<div class="col-md-2 con">
-				<?php 
+				<?php
 					$yesNos = array('Yes','No');
-					echo $this->Form->input('html_cleanup',array('type'=>'radio', 'class'=>'radio-input','default'=>1, 'options'=>$yesNos,));	
+					echo $this->Form->input('html_cleanup',array('type'=>'radio', 'class'=>'radio-input','default'=>1, 'options'=>$yesNos,));
 				?>
-		</div>	
+		</div>
 		<div class="col-md-12 con">
 			<?php echo h(__('Selecting Yes will clean the HTML generated by converting Docx file to HTML. It will remove all the tags like styles, span etc and keep the bare minimum HTML.')); ?>
 		</div>
 
-		<?php }	?>			
-		<?php if($header == true){ ?>
-			<div class="">
+		<?php } else { ?>
 				<div class="col-md-12">
 					<h4><?php echo h(__('HTML Preview')); ?></h4>
 					<div class="box panel-body">
-						<?php echo $headerFileHtml;?>
+						<iframe title="<?php echo h(__('HTML Preview')); ?>" sandbox srcdoc="<?php echo h($headerFileHtml); ?>" style="width:100%;border:0"></iframe>
 					</div>
 				</div>
-			</div>
 
 		<?php $font_face = array('Arial'=>'Arial','Times New Roman'=>'Times New Roman','Tahoma'=>'Tahoma','Helvetica'=>'Helvetica');
 			$edittype = array('Doc'=>'Document','Html'=>'HTML');
@@ -99,19 +125,23 @@
 			<div class="col-md-4 "><?php echo $this->Form->input('PdfTemplates.font_face',array('options'=> $font_face, 'default'=>'Arial', 'class'=>'form-control'));?></div>
 			<div class="col-md-4 "><?php echo $this->Form->input('PdfTemplates.Type',array('options'=> $edittype, 'default'=>'Doc', 'class'=>'form-control'));
 
-			echo $this->Form->hidden('html_cleanup',array('default'=>1));	
+			echo $this->Form->hidden('html_cleanup',array('default'=>1));
 		?></div>
 		<?php }?>
+	</div>
+	<div class="row">
 		<div class="col-md-12">
-<?php	
-	if($header == false){
-		$file_path = Configure::read('files') . DS. 'pdf_template' . DS . $customTable['CustomTable']['id']. 'template.docx';
+<?php
+	if (!$sourceReady) {
+		echo '<div class="alert alert-warning">' . h(__('The source document is unavailable. Reopen the template to retry preparing it.')) . '</div>';
+	} elseif (!$header) {
+		$file_path = Configure::read('files') . DS. 'pdf_template' . DS . $customTable['CustomTable']['id'] . DS . 'template.docx';
 		$file = 'template.docx';
 		$documentType = 'word';
 
 		echo $this->element('onlyoffice',array(
 			'url'=>$url,
-			'placeholderid'=>$placeholderid,
+			'placeholderid'=>'pdfTemplateViewer',
 			'panel_title'=>__('Template Viewer'),
 			'mode'=>'view',
 			'path'=>$file_path,
@@ -125,21 +155,21 @@
 			'record_id'=>$customTable['CustomTable']['id'],
 			'company_id'=>$this->Session->read('User.company_id'),
 			'controller'=>'pdf_templates',
-			'last_saved'=>$qcDocument['QcDocument']['last_saved'],
-			'last_modified' => $customTable['CustomTable']['modified'],
-			'version_keys' => $customTable['CustomTable']['version_keys'],
-			'version' => $customTable['CustomTable']['version'],
-			'versions' => $customTable['CustomTable']['versions'],
+			'last_saved'=>isset($qcDocument['QcDocument']['last_saved']) ? $qcDocument['QcDocument']['last_saved'] : null,
+			'last_modified' => isset($customTable['CustomTable']['modified']) ? $customTable['CustomTable']['modified'] : null,
+			'version_keys' => isset($customTable['CustomTable']['version_keys']) ? $customTable['CustomTable']['version_keys'] : null,
+			'version' => isset($customTable['CustomTable']['version']) ? $customTable['CustomTable']['version'] : null,
+			'versions' => isset($customTable['CustomTable']['versions']) ? $customTable['CustomTable']['versions'] : null,
 			'docid'=> $customTable['CustomTable']['id']
 		));
-	}else{		
+	}else{
 
-		$file_path = Configure::read('files') . DS. 'pdf_template' . DS . 'header'. 'header.docx';
-		$file = 'header.docx';
+		$file_path = Configure::read('files') . DS. 'pdf_template' . DS . 'header' . DS . 'template.docx';
+		$file = 'template.docx';
 		$documentType = 'word';
 
 		echo $this->element('onlyoffice',array(
-			'url'=>$url,
+			'url'=>Router::url('/', true) . 'files/' . $this->Session->read('User.company_id') . '/pdf_template/header/template.docx',
 			'placeholderid'=>'headerFile',
 			'panel_title'=>__('Template Viewer'),
 			'mode'=>'edit',
@@ -161,94 +191,89 @@
 			'versions' => null,
 			'docid'=> 'header'
 		));
-	}	
+	}
 
 ?>
 
-	</div>	
+		</div>
+	</div>
+	<div class="row">
 	<div class="col-md-12"><h5><?php echo h(__('Available Fields')); ?></h5>
-			<div class="row">
+			<div class="pdf-template-fields">
 				<?php if(!$customTable){ ?>
-				<div class="col-md-6">
-					<div class="panel panel-default">
-						<div class="panel-heading"><h5>QC Document: <?php echo $qcDocument['QcDocument']['title'];?></h5></div>
-						<div class="panel-body">							
-							<?php
-							$qcFields = array(
-								"name",
-								"title",
-								"document_number",
-								"document_number",
-								"issue_number",
-								"date_of_next_issue",
-								"date_of_issue",
-								"effective_from_date",
-								"revision_number",
-								"date_of_review",
-								"revision_date"
-							);
-							foreach($qcFields as $qcField){
-								$jid = 'QcDocument'.Inflector::camelize($qcField);
-								echo $this->Form->input('data.PdfTempate.QcDocument.'.$qcField,array('type'=>'text', 'id'=>$jid, 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$qcDocument["QcDocument"]["'.$qcField.'"]')) .'<i class="fa fa-copy" onclick="myFunction(\''.$jid.'\')"></i>';
-							}
-								echo $this->Form->input('data.PdfTempate.Standard.name',array('type'=>'text', 'id'=>'PdfTemplateStandardName', 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$qcDocument["Standard"]["name"]')) .'<i class="fa fa-copy" onclick="myFunction(\'PdfTemplateStandardName\')"></i>';
-								
-								echo $this->Form->input('data.PdfTempate.Clause.name',array('type'=>'text', 'id'=>'PdfTemplateClausedName', 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$qcDocument["Clause"]["name"]')) .'<i class="fa fa-copy" onclick="myFunction(\'PdfTemplateClausedName\')"></i>';
+				<div class="panel panel-default">
+					<div class="panel-heading"><h5>QC Document: <?php echo $qcDocument['QcDocument']['title'];?></h5></div>
+					<div class="panel-body">
+						<?php
+						$qcFields = array(
+							"name",
+							"title",
+							"document_number",
+							"document_number",
+							"issue_number",
+							"date_of_next_issue",
+							"date_of_issue",
+							"effective_from_date",
+							"revision_number",
+							"date_of_review",
+							"revision_date"
+						);
+						foreach($qcFields as $qcField){
+							$jid = 'QcDocument'.Inflector::camelize($qcField);
+							echo $this->Form->input('data.PdfTempate.QcDocument.'.$qcField,array('type'=>'text', 'id'=>$jid, 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$qcDocument["QcDocument"]["'.$qcField.'"]')) .'<i class="fa fa-copy" onclick="myFunction(\''.$jid.'\')"></i>';
+						}
+							echo $this->Form->input('data.PdfTempate.Standard.name',array('type'=>'text', 'id'=>'PdfTemplateStandardName', 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$qcDocument["Standard"]["name"]')) .'<i class="fa fa-copy" onclick="myFunction(\'PdfTemplateStandardName\')"></i>';
 
-								echo $this->Form->input('data.PdfTempate.PreparedBy.name',array('type'=>'text', 'id'=>'PdfTemplatePreparedByName', 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$qcDocument["PreparedBy"]["name"]')) .'<i class="fa fa-copy" onclick="myFunction(\'PdfTemplatePreparedByName\')"></i>';
+							echo $this->Form->input('data.PdfTempate.Clause.name',array('type'=>'text', 'id'=>'PdfTemplateClausedName', 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$qcDocument["Clause"]["name"]')) .'<i class="fa fa-copy" onclick="myFunction(\'PdfTemplateClausedName\')"></i>';
 
-								echo $this->Form->input('data.PdfTempate.ApprovedBy.name',array('type'=>'text', 'id'=>'PdfTemplateApprovedByName', 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$qcDocument["ApprovedBy"]["name"]')) .'<i class="fa fa-copy" onclick="myFunction(\'PdfTemplateApprovedByName\')"></i>';
+							echo $this->Form->input('data.PdfTempate.PreparedBy.name',array('type'=>'text', 'id'=>'PdfTemplatePreparedByName', 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$qcDocument["PreparedBy"]["name"]')) .'<i class="fa fa-copy" onclick="myFunction(\'PdfTemplatePreparedByName\')"></i>';
 
-								echo $this->Form->input('data.PdfTempate.IssuedBy.name',array('type'=>'text', 'id'=>'PdfTemplateIssuedByByName', 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$qcDocument["IssuedBy"]["name"]')) .'<i class="fa fa-copy" onclick="myFunction(\'PdfTemplateIssuedByByName\')"></i>';
-							?>							
-						</div>
-						<div class="panel-footer"><strong><?php echo h(__('Note:')); ?></strong> <?php echo h(__('You can fetch these values anywhere in a template.')); ?></div>
+							echo $this->Form->input('data.PdfTempate.ApprovedBy.name',array('type'=>'text', 'id'=>'PdfTemplateApprovedByName', 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$qcDocument["ApprovedBy"]["name"]')) .'<i class="fa fa-copy" onclick="myFunction(\'PdfTemplateApprovedByName\')"></i>';
+
+							echo $this->Form->input('data.PdfTempate.IssuedBy.name',array('type'=>'text', 'id'=>'PdfTemplateIssuedByByName', 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$qcDocument["IssuedBy"]["name"]')) .'<i class="fa fa-copy" onclick="myFunction(\'PdfTemplateIssuedByByName\')"></i>';
+						?>
 					</div>
+					<div class="panel-footer"><strong><?php echo h(__('Note:')); ?></strong> <?php echo h(__('You can fetch these values anywhere in a template.')); ?></div>
 				</div>
 				<?php } ?>
 				<?php if($customTable){ ?>
-				<div class="col-md-6">
-					<div class="panel panel-default">
-						<div class="panel-heading"><h5>Main Table: <?php echo $customTable['CustomTable']['table_name'];?></h5></div>
-						<div class="panel-body">							
-							<?php
-							foreach(json_decode($customTable['CustomTable']['fields'],true) as $mainField){
-								if($mainField['linked_to'] == -1){
-									echo  $this->Form->input(Inflector::classify($customTable['CustomTable']['table_name']).'.'.$mainField['field_name'],array('type'=>'text', 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$record["'. Inflector::classify($customTable['CustomTable']['table_name']).'"]["'.$mainField['field_name'].'"]')) .'<i class="fa fa-copy" onclick="myFunction(\''.Inflector::classify($customTable['CustomTable']['table_name']).Inflector::classify($mainField['field_name']).'\')"></i>';
-								}else{
-									$defaultField = $this->requestAction(array('action'=> 'get_default',Inflector::classify($mainField['linked_to'])));
-									echo  $this->Form->input(Inflector::classify($mainField['field_name']).'.'.$defaultField,array('type'=>'text', 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$record["'. Inflector::classify($mainField['field_name']).'"]["'.$defaultField.'"]')) .'<i class="fa fa-copy" onclick="myFunction(\''.Inflector::classify($mainField['field_name']).Inflector::classify($defaultField).'\')"></i>';
-								}								
+				<div class="panel panel-default">
+					<div class="panel-heading"><h5>Main Table: <?php echo $customTable['CustomTable']['table_name'];?></h5></div>
+					<div class="panel-body">
+						<?php
+						foreach ((array)json_decode($customTable['CustomTable']['fields'], true) as $mainField){
+							if($mainField['linked_to'] == -1){
+								echo  $this->Form->input(Inflector::classify($customTable['CustomTable']['table_name']).'.'.$mainField['field_name'],array('type'=>'text', 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$record["'. Inflector::classify($customTable['CustomTable']['table_name']).'"]["'.$mainField['field_name'].'"]')) .'<i class="fa fa-copy" onclick="myFunction(\''.Inflector::classify($customTable['CustomTable']['table_name']).Inflector::classify($mainField['field_name']).'\')"></i>';
+							}else{
+								$defaultField = $this->requestAction(array('action'=> 'get_default',Inflector::classify($mainField['linked_to'])));
+								echo  $this->Form->input(Inflector::classify($mainField['field_name']).'.'.$defaultField,array('type'=>'text', 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$record["'. Inflector::classify($mainField['field_name']).'"]["'.$defaultField.'"]')) .'<i class="fa fa-copy" onclick="myFunction(\''.Inflector::classify($mainField['field_name']).Inflector::classify($defaultField).'\')"></i>';
 							}
-							echo  $this->Form->input('PreparedBy.name',array('type'=>'text', 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$record["PreparedBy"]["name"]')) .'<i class="fa fa-copy" onclick="myFunction(\'PreparedByName\')"></i>';
-							// echo  $this->Form->input('ApprovedBy.name',array('type'=>'text', 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$record["ApprovedBy"]["name"]')) .'<i class="fa fa-copy" onclick="myFunction(\'ApprovedByName\')"></i>';
-							?>							
-						</div>
-						<div class="panel-footer"><strong><?php echo h(__('Note:')); ?></strong> <?php echo h(__('You can fetch these values anywhere in a template.')); ?></div>
+						}
+						echo  $this->Form->input('PreparedBy.name',array('type'=>'text', 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$record["PreparedBy"]["name"]')) .'<i class="fa fa-copy" onclick="myFunction(\'PreparedByName\')"></i>';
+						// echo  $this->Form->input('ApprovedBy.name',array('type'=>'text', 'class'=>'txtfld','div'=>false,'label'=>false, 'default'=>'$record["ApprovedBy"]["name"]')) .'<i class="fa fa-copy" onclick="myFunction(\'ApprovedByName\')"></i>';
+						?>
 					</div>
-				</div>				
-			
-			<?php 
+					<div class="panel-footer"><strong><?php echo h(__('Note:')); ?></strong> <?php echo h(__('You can fetch these values anywhere in a template.')); ?></div>
+				</div>
+
+			<?php
 			$c = 0;
 					foreach($childTables as $childTable){ ?>
 
-						<div class="col-md-6">
-							<div class="panel panel-default">
-								<div class="panel-heading"><h5>Child Table: <?php echo $childTable['CustomTable']['table_name'];?></h5></div>
-								<div class="panel-body childtables">
-									<ul id="<?php echo $childTable['CustomTable']['table_name'];?>">							
-										<?php foreach(json_decode($childTable['CustomTable']['fields'],true) as $mailField){
-											echo  '<li class="ui-state-default">'.$mailField['field_name'] .'</li>';
-										}									
-										?>							
-									</ul>
-								</div>
-								<div class="panel-footer"><strong><?php echo h(__('Note:')); ?></strong> This is a looped table. Values of this table can not be fetched outside this table.
-									<?php echo $this->Form->hidden('PdfTemplate.child_table_fields.'.$c,array('type'=>'text'));?>
-								</div>
+						<div class="panel panel-default">
+							<div class="panel-heading"><h5>Child Table: <?php echo $childTable['CustomTable']['table_name'];?></h5></div>
+							<div class="panel-body childtables">
+								<ul id="<?php echo $childTable['CustomTable']['table_name'];?>">
+									<?php foreach ((array)json_decode($childTable['CustomTable']['fields'], true) as $mailField){
+										echo  '<li class="ui-state-default">'.$mailField['field_name'] .'</li>';
+									}
+									?>
+								</ul>
+							</div>
+							<div class="panel-footer"><strong><?php echo h(__('Note:')); ?></strong> This is a looped table. Values of this table can not be fetched outside this table.
+								<?php echo $this->Form->hidden('PdfTemplate.child_table_fields.'.$c,array('type'=>'text'));?>
 							</div>
 						</div>
-					</div>
 					<script type="text/javascript">
 						$( "#<?php echo $childTable['CustomTable']['table_name'];?>" ).sortable({
 					      revert: true,
@@ -257,45 +282,45 @@
 					      	$("#<?php echo $childTable['CustomTable']['table_name'];?> li").each(function(){
 					      		str = str + this.innerHTML + ',';
 					      	});
-					      	<?php 
+						<?php
 					      		$tbl = '{"id":"'.$childTable['CustomTable']['id'].'","name":"'.$childTable['CustomTable']['table_name'].'"';
 					      	?>
-					      	
+
 					      	$("#PdfTemplateChildTableFields<?php echo $c;?>").val('<?php echo $tbl;?>,"fields":"'+str+'"}');
 					      }
 					    });
-							
+
 						$().ready(function(){
 							var str = ''
 					      	$("#<?php echo $childTable['CustomTable']['table_name'];?> li").each(function(){
 					      		str = str + this.innerHTML + ',';
 					      	});
-					      	<?php 
+						<?php
 					      		$tbl = '{"id":"'.$childTable['CustomTable']['id'].'","name":"'.$childTable['CustomTable']['table_name'].'"';
 					      	?>
-					      	
+
 					      	$("#PdfTemplateChildTableFields<?php echo $c;?>").val('<?php echo $tbl;?>,"fields":"'+str+'"}');
-						})				    
+						})
 					</script>
-				<?php $c++; } 
+				<?php $c++; }
 			?>
 			<?php } ?>
 		</div>
 
-	<div class="col-md-12">
-		<?php 
-		echo $this->Form->submit(__('Save Template'),array('class'=>'btn btn-lg btn-info pull-right'));
-		echo $this->Form->end();
-
-		}
-		?>	
+	</div>
+	</div>
+	<div class="row">
+		<div class="col-md-12">
+			<?php echo $this->Form->submit(__('Save Template'), array('class' => 'btn btn-lg btn-info pull-right')); ?>
 		</div>
 	</div>
+	<?php endif; ?>
 </div>
+<?php echo $this->Form->end(); ?>
 <script type="text/javascript">
 
 	$("#PdfTemplateCustomTableId").on('change',function(){
-		location.replace('<?php echo Router::url('/', true); ?>pdf_templates/add/'+$("#PdfTemplateCustomTableId").val());
+		location.replace(<?php echo json_encode($this->Html->url(array('action' => 'add'))); ?> + '/' + encodeURIComponent($("#PdfTemplateCustomTableId").val()));
 	})
 
 	function show(val){

@@ -15,6 +15,65 @@ class UsersController extends AppController {
      */
     // public $components = array('Paginator');
     public $components = array('Ctrl');
+    public function authorize_form_submission() {
+        $this->request->onlyAllow('post');
+        $this->autoRender = false;
+        $this->response->type('json');
+        $this->response->disableCache();
+
+        $password = $this->request->data['password'] ?? null;
+        unset($this->request->data['password']);
+        $userId = $this->Session->read('User.id');
+        $companyId = $this->Session->read('User.company_id');
+        if (!$userId || !$companyId) {
+            return $this->_form_submission_auth_response(401, __('Sign in again to submit this form.'));
+        }
+        $purpose = $this->request->data['purpose'] ?? '';
+        $table = $this->_submit_auth_table('id', $this->request->data['table_id'] ?? '');
+        if (!$this->request->is('ajax') || empty($table['submit_auth_required'])
+            || !in_array($purpose, array('record', 'response'), true)) {
+            return $this->_form_submission_auth_response(400, __('Reload the form and try again.'));
+        }
+        if (!is_string($password) || $password === '' || strlen($password) > 4096) {
+            return $this->_form_submission_auth_response(400, __('Enter your login password.'));
+        }
+
+        $now = time();
+        $attemptKey = 'FormSubmissionAuth.attempts.'.$userId;
+        $attempts = (array)$this->Session->read($attemptKey);
+        $attempts = array_values(array_filter($attempts, function ($time) use ($now) { return $time > $now - 60; }));
+        if (count($attempts) >= 5) {
+            return $this->_form_submission_auth_response(429, __('Too many attempts. Try again in a minute.'));
+        }
+        $user = $this->User->find('first', array(
+            'recursive' => -1, 'fields' => array('User.password'),
+            'conditions' => array('User.id' => $userId, 'User.company_id' => $companyId,
+                'User.publish' => 1, 'User.soft_delete' => 0, 'User.status' => 1)
+        ));
+        if (empty($user['User']['password'])
+            || !hash_equals(trim($user['User']['password']), trim(Security::hash($password, 'md5', true)))) {
+            $attempts[] = $now;
+            $this->Session->write($attemptKey, $attempts);
+            return $this->_form_submission_auth_response(403, __('Incorrect password. Try again.'));
+        }
+
+        $this->Session->delete($attemptKey);
+        $token = bin2hex(random_bytes(32));
+        $grants = (array)$this->Session->read('FormSubmissionAuth.grants');
+        $grants = array_filter($grants, function ($grant) use ($now) { return $grant['expires'] >= $now; });
+        $grants = array_slice($grants, -19, null, true);
+        $grants[hash('sha256', $token)] = array('expires' => $now + 120, 'table_id' => $table['id'],
+            'purpose' => $purpose, 'user_id' => $userId, 'company_id' => $companyId);
+        $this->Session->write('FormSubmissionAuth.grants', $grants);
+        return $this->_form_submission_auth_response(200, '', $token);
+    }
+
+    private function _form_submission_auth_response($status, $message, $token = null) {
+        $this->response->statusCode($status);
+        $this->response->body(json_encode(array('message' => $message, 'token' => $token)));
+        return $this->response;
+    }
+
     public function change_language() {
         $this->request->onlyAllow('post');
         $userId = $this->Session->read('User.id');
@@ -1088,7 +1147,9 @@ class UsersController extends AppController {
        
         $approvalSteps = $this->_dashboard_approval_steps(array_merge((array)($approvals ?? array()), (array)$approvalComments));
         $approvals = $this->_dashboard_approval_details($this->_dashboard_approval_routes((array)($approvals ?? array()), $approvalSteps), $approvalSteps);
-        $approvalComments = $this->_dashboard_approval_routes((array)$approvalComments, $approvalSteps);
+        $approvalComments = $this->_dashboard_approval_details(
+            $this->_dashboard_approval_routes((array)$approvalComments, $approvalSteps), $approvalSteps, false
+        );
         $this->set(compact('approvals', 'approvalComments'));
         $this->_get_user_list();        
         
@@ -1138,73 +1199,184 @@ class UsersController extends AppController {
         return $rows;
     }
 
-    protected function _dashboard_approval_details($approvals, $steps) {
-        if(empty($approvals) || !is_array($approvals)) return array();
+    protected function _dashboard_approval_details($approvals, $steps, $includeDisplayComments = true) {
+        if (empty($approvals) || !is_array($approvals)) return array();
 
-        $tableNames = array();
-        foreach($approvals as $approval){
-            if(!empty($approval['Approval']['controller_name'])) $tableNames[] = $approval['Approval']['controller_name'];
-        }
-        $tableNames = array_values(array_unique($tableNames));
+        $companyId = $this->Session->read('User.company_id');
+        $tableNames = array_unique(array_filter(array_column(array_column($approvals, 'Approval'), 'controller_name')));
         $customTableMap = array();
-        if(!empty($tableNames)){
-            $customTables = $this->CustomTable->find('all', array(
-                'recursive' => -1,
-                'fields' => array('CustomTable.id', 'CustomTable.name', 'CustomTable.table_name', 'CustomTable.fields'),
-                'conditions' => array('CustomTable.table_name' => $tableNames)
-            ));
-            foreach($customTables as $customTable){
-                $customTableMap[$customTable['CustomTable']['table_name']] = $customTable['CustomTable'];
-            }
-        }
-
-        $previousStepCache = array();
-        foreach($approvals as &$approval){
-            $approval['Approval']['record_details'] = array();
-            $currentStep = $steps[$approval['Approval']['approval_step_id'] ?? ''] ?? array();
-            $approval['Approval']['display_comments'] = $this->_dashboard_approval_comment($approval, $currentStep, $previousStepCache);
-
-            $controllerName = $approval['Approval']['controller_name'];
-            $modelName = $approval['Approval']['model_name'];
-            if(empty($customTableMap[$controllerName]) || empty($modelName) || empty($approval['Approval']['record'])) continue;
-
+        if ($companyId && $tableNames) {
             try {
-                $configuredFields = json_decode($customTableMap[$controllerName]['fields'], true);
-                if(!is_array($configuredFields)) continue;
-
-                $this->loadModel($modelName);
-                $schema = $this->$modelName->schema();
-                $defaultFields = array();
-                foreach($configuredFields as $field){
-                    if(!empty($field['default_field']) && !empty($field['field_name']) && isset($schema[$field['field_name']])){
-                        $defaultFields[$field['field_name']] = $field;
-                    }
-                }
-                if(empty($defaultFields)) continue;
-
-                $record = $this->$modelName->find('first', array(
-                    'recursive' => -1,
-                    'fields' => array_merge(array($modelName.'.id'), array_map(function($fieldName) use ($modelName){
-                        return $modelName.'.'.$fieldName;
-                    }, array_keys($defaultFields))),
-                    'conditions' => array($modelName.'.id' => $approval['Approval']['record'])
+                $customTables = $this->CustomTable->find('all', array(
+                    'recursive' => 0,
+                    'fields' => array('CustomTable.id', 'CustomTable.table_name', 'CustomTable.fields',
+                        'CustomTable.table_type', 'CustomTable.custom_table_id', 'QcDocument.parent_document_id'),
+                    'conditions' => array('CustomTable.table_name' => array_values($tableNames),
+                        'CustomTable.company_id' => $companyId, 'CustomTable.soft_delete' => 0)
                 ));
-                if(empty($record[$modelName])) continue;
-
-                foreach($defaultFields as $fieldName => $field){
-                    if(!array_key_exists($fieldName, $record[$modelName])) continue;
-                    $value = $this->_dashboard_record_value($record[$modelName][$fieldName], $field);
-                    if($value === '') continue;
-                    $label = $this->_dashboard_field_label($field, $fieldName);
-                    $approval['Approval']['record_details'][] = array('label' => $label, 'value' => $value);
+                foreach ($customTables as $table) {
+                    $config = $table['CustomTable'];
+                    if ((int)$config['table_type'] !== 2 && empty($config['custom_table_id'])) {
+                        $config['parent_document_id'] = $table['QcDocument']['parent_document_id'] ?? '';
+                    }
+                    $customTableMap[$config['table_name']] = $config;
                 }
-            } catch(Exception $e) {
-                $approval['Approval']['record_details'] = array();
+            } catch (Throwable $e) {
+                // Approval titles can still be shown if custom table metadata is unavailable.
             }
         }
-        unset($approval);
+
+        $previousStepCache = $parentTables = $parentRecords = array();
+        foreach ($approvals as &$row) {
+            $approval = &$row['Approval'];
+            $approval['record_details'] = array();
+            if ($includeDisplayComments) {
+                $currentStep = $steps[$approval['approval_step_id'] ?? ''] ?? array();
+                $approval['display_comments'] = $this->_dashboard_approval_comment($row, $currentStep, $previousStepCache);
+            }
+
+            $table = $customTableMap[$approval['controller_name'] ?? ''] ?? array();
+            $recordId = $approval['record'] ?? '';
+            if (!$table || !$recordId) continue;
+            $parentDocumentId = (string)($table['parent_document_id'] ?? '');
+            $lookupParent = $parentDocumentId !== '' && $parentDocumentId !== '-1';
+            try {
+                $record = $this->_dashboard_display_record($table, $recordId, $companyId, $lookupParent);
+                $approval['record_details'] = $record['details'] ?? array();
+                $parentId = $record['parent_id'] ?? '';
+                if (!$parentId || $parentId === '-1' || $parentId === 'unsaved') continue;
+
+                if (!isset($parentRecords[$parentDocumentId][$parentId])) {
+                    $parentRecords[$parentDocumentId][$parentId] = $this->_dashboard_parent_details(
+                        $parentDocumentId, $parentId, $companyId, $parentTables
+                    );
+                }
+                $approval['parent_record_details'] = $parentRecords[$parentDocumentId][$parentId];
+            } catch (Throwable $e) {
+                // Missing or stale records should leave the existing title and any child fields intact.
+            }
+        }
+        unset($row, $approval);
 
         return $approvals;
+    }
+
+    private function _dashboard_display_record($table, $recordId, $companyId, $lookupParent = false, $parentDocumentId = null) {
+        $modelName = Inflector::classify($table['table_name']);
+        $this->loadModel($modelName);
+        $model = $this->$modelName;
+        if ($model->useTable !== $table['table_name']) return array();
+        $schema = $model->schema();
+        if (!isset($schema['company_id'])) return array();
+
+        $defaultFields = array();
+        foreach ((array)json_decode($table['fields'] ?? '', true) as $field) {
+            $name = $field['field_name'] ?? null;
+            if (!empty($field['default_field']) && is_string($name) && isset($schema[$name])) {
+                $defaultFields[$name] = $field;
+            }
+        }
+        $includeParentId = $lookupParent && isset($schema['parent_id']);
+        if (!$defaultFields && !$includeParentId) return array();
+
+        $fields = array_keys($defaultFields);
+        if ($includeParentId) $fields[] = 'parent_id';
+        $conditions = array($modelName.'.id' => $recordId, $modelName.'.company_id' => $companyId);
+        if ($parentDocumentId !== null) {
+            if (isset($schema['soft_delete'])) $conditions[$modelName.'.soft_delete'] = 0;
+            if (isset($schema['qc_document_id'])) $conditions[$modelName.'.qc_document_id'] = $parentDocumentId;
+            if (isset($schema['custom_table_id'])) $conditions[$modelName.'.custom_table_id'] = $table['id'];
+            if (!$this->Session->read('User.is_mr') && $this->Session->read('User.is_view_all') && isset($schema['branchid'])) {
+                $branches = (array)json_decode($this->Session->read('User.assigned_branches') ?? '', true);
+                $branches[] = $this->Session->read('User.branch_id');
+                $conditions[$modelName.'.branchid'] = $branches;
+            }
+        }
+
+        $result = $model->find('first', array(
+            'recursive' => -1,
+            'fields' => array_map(function ($name) use ($modelName) { return $modelName.'.'.$name; }, array_unique($fields)),
+            'conditions' => $conditions
+        ));
+        $record = $result[$modelName] ?? array();
+        if (!$record) return array();
+
+        $details = array();
+        foreach ($defaultFields as $name => $field) {
+            $value = $this->_dashboard_record_value($record[$name] ?? null, $field);
+            if ($value === '') continue;
+            $details[] = array('label' => $this->_dashboard_field_label($field, $name), 'value' => $value);
+        }
+        return array('details' => $details, 'parent_id' => $includeParentId ? ($record['parent_id'] ?? '') : '');
+    }
+
+    private function _dashboard_parent_details($documentId, $recordId, $companyId, &$parentTables) {
+        $parentQuery = array(
+            'recursive' => 0,
+            'fields' => array('CustomTable.id', 'CustomTable.table_name', 'CustomTable.fields'),
+            'conditions' => array(
+                'CustomTable.qc_document_id' => $documentId,
+                'CustomTable.company_id' => $companyId,
+                'CustomTable.soft_delete' => 0,
+                'CustomTable.table_type !=' => 2,
+                'QcDocument.company_id' => $companyId,
+                'QcDocument.soft_delete' => 0
+            )
+        );
+        if (!isset($parentTables[$documentId])) {
+            $parentTables[$documentId] = array();
+            $query = $parentQuery;
+            if (!$this->Session->read('User.is_mr')) {
+                if (!$this->_is_super_user()) {
+                    $query['conditions'][] = $this->_qc_document_json_member_sql('CustomTable.viewers', $this->Session->read('User.id'));
+                }
+                $documentAccess = array($this->_qc_document_access_virtual_field().' > 0');
+                $employeeId = $this->Session->read('User.employee_id');
+                if ($employeeId) {
+                    $documentAccess['QcDocument.prepared_by LIKE'] = '%'.$employeeId.'%';
+                    $documentAccess['QcDocument.approved_by LIKE'] = '%'.$employeeId.'%';
+                }
+                $query['conditions']['OR'] = $documentAccess;
+            }
+            $parentTables[$documentId] = $this->CustomTable->find('all', $query);
+        }
+
+        $allowedTables = $parentTables[$documentId];
+        if (!$this->Session->read('User.is_mr')) {
+            $participantIds = array_values(array_filter(array($this->Session->read('User.id'),
+                $this->Session->read('User.employee_id'))));
+            if ($participantIds) {
+                // An assignment can grant access to the exact record through the workflow.
+                $this->loadModel('Approval');
+                $assignedTables = $this->Approval->find('list', array(
+                    'recursive' => -1,
+                    'fields' => array('Approval.id', 'Approval.controller_name'),
+                    'conditions' => array(
+                        'Approval.record' => $recordId,
+                        'Approval.company_id' => $companyId,
+                        'Approval.user_id' => $participantIds,
+                        'Approval.soft_delete' => 0,
+                        'OR' => array('Approval.approval_status' => array(0, 1), 'Approval.approval_status IS NULL')
+                    )
+                ));
+                $uncheckedTables = array_diff(array_unique($assignedTables),
+                    array_column(array_column($allowedTables, 'CustomTable'), 'table_name'));
+                if ($uncheckedTables) {
+                    $parentQuery['conditions']['CustomTable.table_name'] = array_values($uncheckedTables);
+                    $allowedTables = array_merge($allowedTables, $this->CustomTable->find('all', $parentQuery));
+                }
+            }
+        }
+
+        foreach ($allowedTables as $parent) {
+            try {
+                $record = $this->_dashboard_display_record($parent['CustomTable'], $recordId, $companyId, false, $documentId);
+                if ($record) return $record['details'];
+            } catch (Throwable $e) {
+                // A removed physical table should not prevent checking other versions.
+            }
+        }
+        return array();
     }
 
     protected function _dashboard_approval_comment($approval, $currentStep, &$previousStepCache) {

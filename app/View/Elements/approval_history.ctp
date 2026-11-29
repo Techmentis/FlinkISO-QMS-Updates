@@ -20,7 +20,13 @@ else if($this->request->params['named']['prepared_by'])$prepared_by = $this->req
 		.font-weight-bold{font-weight: 600;color: #3566b1 !important;}.table-border-dark{border: 1px solid #000;}.btn .badge{position: absolute;top: -10px;}
 	</style>
 	<?php
-	$approvalStatuses = array(0=>__('Pending...'),1=>__('Approved'),2=>__('Not Approved'),3=>__('Returned to Previous Step'));
+	$lastapproval = reset($approvals);
+	$workflowSteps = array_column($approvalProcess['ApprovalStep'] ?? array(), null, 'id');
+	$approvalGroups = array();
+	foreach ($approvals as $historyApproval) {
+		$stepId = (string)($historyApproval['Approval']['approval_step_id'] ?? '');
+		$approvalGroups[$stepId][] = $historyApproval;
+	}
 	?>
 	<div class="row">
 		<div class="col-md-12">
@@ -36,7 +42,8 @@ else if($this->request->params['named']['prepared_by'])$prepared_by = $this->req
 				</div>
 				<div class="box-body" style="padding: 0;">
 					<table cellpadding="0" cellspacing="0" class="table table-responsive">
-						<tr >
+						<thead>
+						<tr>
 							<th><?php echo h(__('Date/time')); ?></th>
 							<th><?php echo h(__('From')); ?></th>
 							<th><?php echo h(__('To')); ?></th>
@@ -44,85 +51,101 @@ else if($this->request->params['named']['prepared_by'])$prepared_by = $this->req
 							<th class="text-right"><?php echo h(__('Approve / Reject')); ?></th>
 						</tr>
 						
-						<?php 
-						$lastapproval = $approvals[0];
-						foreach ($approvals as $approval):
-							if($approval['Approval']['approval_mode'] == 1 && $approval['Approval']['approval_status'] == 0){ 
-								if($this->viewVars['customTable']['CustomTable']['table_name']){
-								?>
-								<script type="text/javascript">
-									$().ready(function(){
-										$(".approval_checkbox_div").html(<?php echo json_encode(__('<div class="text-danger">You can not Publish this record unless everyone approves it as Approval Type is ALL.<br /></div>'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>);										
-									})
-									
-								</script>
-							<?php } }
-
-							$appClass = '';
-							$badgeClass = ' btn-default';
-							if($approval['Approval']['id'] == $current_approval)$class = ' font-weight-bold';
-							else $class = '';
-
-							if($approval['Approval']['approval_status'] == 3)$appClass = ' text-warning';
-							elseif($approval['Approval']['status'] == 1)$appClass = ' text-success';
-							elseif($approval['Approval']['status'] == 2)$appClass = ' text-danger';
-
-							if($approval['Approval']['approval_status'] == 3)$badgeClass = ' btn-warning';
-							elseif($approval['Approval']['status'] == 1)$badgeClass = ' btn-success';
-							elseif($approval['Approval']['status'] == 2)$badgeClass = ' btn-danger';
-							else $badgeClass = ' bg-red';
-
-
-							if($badgeClass == ' bg-red')$showmessage = true;	
-
-							if(!$currentStep['ApprovalStep']['id'])$approval_step_id = $approval['Approval']['approval_step_id'];
-							else $approval_step_id = $currentStep['ApprovalStep']['id'];
-
-							?>
-							<?php if($class == ' font-weight-bold'){ ?>					
-								<script type="text/javascript">
-									$().ready(function(){
-										$('#<?php echo $approval['Approval']['id'];?>_div').load('<?php echo Router::url('/', true); ?>approval_comments/approval_comments/approval_id:<?php echo $approval['Approval']['id'];?>/action:<?php echo $this->action;?>/approval_step_id:<?php echo $approval_step_id;?>/prepared_by:<?php echo $prepared_by;?>');
-									});
-								</script>
-							<?php } ?>				
-							<tr class="<?php echo $class;?> <?php echo $appClass;?>" onclick="showcomments('<?php echo $approval['Approval']['id']?>','<?php echo $approval['Approval']['id']?>_i','<?php echo $approval_step_id; ?>');" style="cursor: pointer;">
-								<td><?php echo h($approval['Approval']['created']); ?>&nbsp;</td>
-								<td><?php echo h($approval['From']['name']); ?>&nbsp;</td>
-								<td><?php echo h($approval['Employee']['name']); ?><?php echo h($approval['User']['name']); ?></td>
-								<td>
-									<?php echo h($approval['Approval']['comments']);?>
-									<?php if($approval['Approval']['approval_status'] == 3){ ?><span class="label label-warning"><?php echo h(__('Returned to Previous Step')); ?></span><?php } ?>
-								</td>
-								<td>
-									<?php if($approval['Approval']['user_id'] == $this->Session->read('User.id') && $approval['Approval']['status'] != 1){ ?>
-										<div class="btn-group pull-right">
-											<?php if(count($approval['ApprovalComment']) == 0)$cnt = 1;
-											else $cnt = count($approval['ApprovalComment']);
-											?>									
-											<span class="badge btn-sm <?php echo $badgeClass;?>"><?php echo $cnt;?></span>&nbsp;&nbsp;&nbsp;&nbsp;
-										</div>
-									<?php } else { ?>
-										<div class="btn-group pull-right">
-											<?php if(count($approval['ApprovalComment']) == 0)$cnt = 1;
-											else $cnt = count($approval['ApprovalComment']);?>
-											<span class="badge badge-sm <?php echo $badgeClass;?>"><?php echo $cnt;?></span>&nbsp;&nbsp;&nbsp;&nbsp;
-										</div>
-									<?php } ?>
-								</td>
+						</thead>
+						<?php foreach ($approvalGroups as $stepId => $stepApprovals):
+							$step = $workflowSteps[$stepId] ?? ($stepApprovals[0]['ApprovalStep'] ?? array());
+							$stepTitle = $step['title'] ?? '';
+							if (!empty($step['process_step']) && $stepTitle !== '') {
+								$heading = __('Step %s: %s', $step['process_step'], $stepTitle);
+							} else {
+								$heading = $stepTitle !== '' ? $stepTitle : ($stepId === '' ? __('No workflow step') : __('Approval step'));
+							}
+						?>
+						<tbody>
+							<tr class="active">
+								<th scope="rowgroup" colspan="5"><?php echo h($heading); ?></th>
 							</tr>
-							<tr>
-								<td colspan="6" style="padding:0" id="<?php echo $approval['Approval']['id'];?>_tr">
-									<div id="<?php echo $approval['Approval']['id'];?>_div"></div>
-								</td>
-							</tr>	
+							<?php foreach ($stepApprovals as $approval):
+								if($approval['Approval']['approval_mode'] == 1 && $approval['Approval']['approval_status'] == 0){ 
+									if($this->viewVars['customTable']['CustomTable']['table_name']){
+									?>
+									<script type="text/javascript">
+										$().ready(function(){
+											$(".approval_checkbox_div").html(<?php echo json_encode(__('<div class="text-danger">You can not Publish this record unless everyone approves it as Approval Type is ALL.<br /></div>'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>);										
+										})
+									
+									</script>
+								<?php } }
 
-						<?php if($approval['Approval']['approval_status'] == 0)$showpanel = false;?>
+								$appClass = '';
+								$badgeClass = ' btn-default';
+								if($approval['Approval']['id'] == $current_approval)$class = ' font-weight-bold';
+								else $class = '';
+
+								if($approval['Approval']['approval_status'] == 3)$appClass = ' text-warning';
+								elseif($approval['Approval']['status'] == 1)$appClass = ' text-success';
+								elseif($approval['Approval']['status'] == 2)$appClass = ' text-danger';
+
+								if($approval['Approval']['approval_status'] == 3)$badgeClass = ' btn-warning';
+								elseif($approval['Approval']['status'] == 1)$badgeClass = ' btn-success';
+								elseif($approval['Approval']['status'] == 2)$badgeClass = ' btn-danger';
+								else $badgeClass = ' bg-red';
+
+
+								if($badgeClass == ' bg-red')$showmessage = true;	
+
+								if(!$currentStep['ApprovalStep']['id'])$approval_step_id = $approval['Approval']['approval_step_id'];
+								else $approval_step_id = $currentStep['ApprovalStep']['id'];
+
+								?>
+								<?php if($class == ' font-weight-bold'){ ?>					
+									<script type="text/javascript">
+										$().ready(function(){
+											$('#<?php echo $approval['Approval']['id'];?>_div').load('<?php echo Router::url('/', true); ?>approval_comments/approval_comments/approval_id:<?php echo $approval['Approval']['id'];?>/action:<?php echo $this->action;?>/approval_step_id:<?php echo $approval_step_id;?>/prepared_by:<?php echo $prepared_by;?>');
+										});
+									</script>
+								<?php } ?>				
+								<tr class="<?php echo $class;?> <?php echo $appClass;?>" onclick="showcomments('<?php echo $approval['Approval']['id']?>','<?php echo $approval['Approval']['id']?>_i','<?php echo $approval_step_id; ?>');" style="cursor: pointer;">
+									<td><?php echo h($approval['Approval']['created']); ?>&nbsp;</td>
+									<td><?php echo h($approval['From']['name']); ?>&nbsp;</td>
+									<td><?php echo h($approval['Employee']['name']); ?><?php echo h($approval['User']['name']); ?></td>
+									<td>
+										<?php echo h($approval['Approval']['comments']);?>
+										<?php if($approval['Approval']['approval_status'] == 3){ ?><span class="label label-warning"><?php echo h(__('Returned to Previous Step')); ?></span><?php } ?>
+									</td>
+									<td>
+										<?php if($approval['Approval']['user_id'] == $this->Session->read('User.id') && $approval['Approval']['status'] != 1){ ?>
+											<div class="btn-group pull-right">
+												<?php if(count($approval['ApprovalComment']) == 0)$cnt = 1;
+												else $cnt = count($approval['ApprovalComment']);
+												?>									
+												<span class="badge btn-sm <?php echo $badgeClass;?>"><?php echo $cnt;?></span>&nbsp;&nbsp;&nbsp;&nbsp;
+											</div>
+										<?php } else { ?>
+											<div class="btn-group pull-right">
+												<?php if(count($approval['ApprovalComment']) == 0)$cnt = 1;
+												else $cnt = count($approval['ApprovalComment']);?>
+												<span class="badge badge-sm <?php echo $badgeClass;?>"><?php echo $cnt;?></span>&nbsp;&nbsp;&nbsp;&nbsp;
+											</div>
+										<?php } ?>
+									</td>
+								</tr>
+								<tr>
+									<td colspan="5" style="padding:0" id="<?php echo $approval['Approval']['id'];?>_tr">
+										<div id="<?php echo $approval['Approval']['id'];?>_div"></div>
+									</td>
+								</tr>	
+
+							<?php if($approval['Approval']['approval_status'] == 0)$showpanel = false;?>
+							<?php endforeach; ?>
+						</tbody>
 						<?php endforeach; ?>
 						<?php if($showmessage == true){ ?>						
-						<tr>
-							<td colspan="5"><?php echo h(__('Click on the message to respond.')); ?></td>
-						</tr>
+						<tfoot>
+							<tr>
+								<td colspan="5"><?php echo h(__('Click on the message to respond.')); ?></td>
+							</tr>
+						</tfoot>
 						<?php } ?>
 					</table>
 				</div>

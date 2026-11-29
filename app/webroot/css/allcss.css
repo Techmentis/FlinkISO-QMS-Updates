@@ -7784,6 +7784,21 @@ html input[disabled] {
   background-color: var(--site-blue) !important
 }
 
+.record-view-tabs > .ui-tabs-nav > .ui-state-active > a,
+.record-view-tabs > .ui-tabs-nav > .ui-state-active > a:link,
+.record-view-tabs > .ui-tabs-nav > .ui-state-active > a:visited,
+.custom-view-tabs > .ui-tabs-nav > .ui-state-active > a,
+.custom-view-tabs > .ui-tabs-nav > .ui-state-active > a:link,
+.custom-view-tabs > .ui-tabs-nav > .ui-state-active > a:visited {
+  color: #2b2b2b !important;
+  text-decoration: none;
+  background-color: #cfcfcf !important;
+}
+
+#linked_documents_add > .ui-tabs-nav > li > a > .fa-pencil-square-o {
+  margin-right: .35em;
+}
+
 .xdsoft_datetimepicker .xdsoft_label:hover>span,
 a:focus,
 a:hover {
@@ -16691,8 +16706,29 @@ question {
   text-decoration: none !important
 }
 
-input.error:focus {
-  background-color: #fff5f5
+.approval-step-required select,
+.approval-step-required .chosen-single,
+.approval-step-required .chosen-choices {
+  border-left: 2px solid #ed7c7c;
+}
+
+.approval-step-required select:focus,
+.approval-step-required .chosen-container-active .chosen-single,
+.approval-step-required .chosen-container-active .chosen-choices {
+  border: 1px solid #ed7c7c !important;
+}
+
+input.error:focus,
+.approval-step-required textarea.error:focus,
+.approval-step-required select.error:focus,
+.approval-step-required .chosen-container-active.error .chosen-single,
+.approval-step-required .chosen-container-active.error .chosen-choices {
+  background-color: #fff5f5;
+}
+
+.approval-step-required .chosen-container-active.error .chosen-single,
+.approval-step-required .chosen-container-active.error .chosen-choices {
+  background-image: none;
 }
 
 .badge {
@@ -16719,4 +16755,16 @@ input.error:focus {
   display: flex !important;
   align-items: center !important;
   margin: 200px auto; !important;
+}
+.submit-auth-dialog {
+  color: inherit;
+  width: min(100% - 2rem, 420px);
+}
+
+.submit-auth-dialog::backdrop {
+  background: rgba(0, 0, 0, .35);
+}
+
+.submit-auth-dialog label {
+  display: block;
 }

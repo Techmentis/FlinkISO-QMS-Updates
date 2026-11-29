@@ -211,11 +211,17 @@ if($filetype != null){
         }
 
         $callbackUrl .= '/user:'.$this->Session->read('User.id');
+        $syncTemplatePreview = !empty($previewSignature) && $mode === 'edit' &&
+            $this->request->controller === 'pdf_templates' && $this->action === 'edit';
+        if ($syncTemplatePreview) {
+            $callbackUrl .= '/preview_signature:' . $previewSignature;
+        }
         if (strpos($callbackUrl, 'custom_tables/save_rec_doc/') !== false) {
             $recordMode = $mode === 'edit' ? 'edit' : 'view';
             $callbackUser = $this->Session->read('User.id');
-            $callbackUrl .= '/record_mode:' . $recordMode . '/record_signature:' .
-                hash_hmac('sha256', "record-document:$company_id:$record_id:$callbackUser:$recordMode", Configure::read('Security.salt'));
+            App::uses('OnlyofficeRecordCallback', 'Lib');
+            $signature = OnlyofficeRecordCallback::signature($company_id, $record_id, $callbackUser, $recordMode);
+            if ($signature !== null) $callbackUrl .= '/record_mode:' . $recordMode . '/record_signature:' . $signature;
         }
 
         if($this->request->data['QcDocument']['allow_download'] == true){
@@ -282,6 +288,9 @@ if($filetype != null){
                                 "token"=>false                                
                             ];
                         
+                        if ($syncTemplatePreview) {
+                            $config['editorConfig']['customization']['forcesave'] = true;
+                        }
                         $aurl = array(
                             'controller' => 'qc_documents',
                             'action' => 'jwtencode',

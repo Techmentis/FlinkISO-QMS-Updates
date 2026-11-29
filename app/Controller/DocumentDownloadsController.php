@@ -923,71 +923,8 @@ public function _generate_template_content($fields = null, $record = null, $mode
 	
 	$contents = str_replace('</head>',$str.'</head>',$contents);
 	
-	$chld = '';
-	$t = 0;
-	$childTables = $this->DocumentDownload->CustomTable->find('all',array(
-		'recursive'=>-1,
-		'fields'=>array(
-			'CustomTable.id',
-			'CustomTable.table_name',
-			'CustomTable.name',
-			'CustomTable.table_version',
-			'CustomTable.table_type',
-			'CustomTable.qc_document_id',
-			'CustomTable.custom_table_id',
-			'CustomTable.display_field',
-			'CustomTable.fields',
-			'CustomTable.form_layout',
-		),
-		'conditions'=>array(
-			// 'CustomTable.publish'=>1,
-			// 'CustomTable.table_locked'=>0,
-			'CustomTable.custom_table_id'=>$record['CustomTable']['id'])
-	));
-	$cTables = json_decode($childTableFields,true);
-	foreach($cTables as $cTable){
-		$cTable = json_decode($cTable,true);
-		$rearrangeCtabls[$cTable['name']] = explode(',',substr($cTable['fields'], 0,-1) );
-	}
-	
-	if($childTables){		
-		foreach($childTables as $childTable){
-			$chld .= "<div style='width:100%;clear:both;margin-bottom:25px;'> <table width='100%' border=1 cellspacing=1 cellpadding=5>";
-			// $chld .= '<h2>' . $childTable['CustomTable']['name'] .'</h2>';
-			$childTableModel = Inflector::classify($childTable['CustomTable']['table_name']);
-			$this->loadModel($childTableModel);
-			$chld .= '<tr>';
-			foreach($rearrangeCtabls[$childTable['CustomTable']['table_name']] as $cField){
-				foreach(json_decode($childTable['CustomTable']['fields'],true) as $field){
-					if($cField == $field['field_name'] || $cField == $field['linked_to_field_name']){
-						$chld .= '<th>' . base64_decode($field['field_label']). '</th>';
-					}					
-				}
-			}		
-			$chld .= '</tr>';			
-		
-			$childRecords = $this->$childTableModel->find('all',array('conditions'=>array($childTableModel.'.parent_id'=>$record[$model]['id'])));
-			foreach($childRecords as $childRecord){
-				$chld .= '<tr>';
-				foreach($rearrangeCtabls[$childTable['CustomTable']['table_name']] as $cField){
-					foreach(json_decode($childTable['CustomTable']['fields'],true) as $field){
-						if($cField == $field['field_name'] || $cField == $field['linked_to_field_name']){
+	$contents = $this->_render_template_child_forms($contents, $record, $model, $childTableFields);
 
-							$fieldResult = $this->field_render($field,$childRecord,$childTableModel);
-							if($fieldResult){
-								$chld .= "<td>".$fieldResult['value']."&nbsp;</td>";
-							}
-						}
-					}
-				}
-				$chld .= '</tr>';			
-			}
-			$chld .= "</table></div>";
-			$contents = str_replace($childTable['CustomTable']['table_name'],$chld,$contents);
-			$t++;
-		}		
-	}	
-	
 	$fields = array(
         '$qcDocument["QcDocument"]["title"]'=>$this->viewVars['qcDocument']["QcDocument"]["title"],
         '$qcDocument["QcDocument"]["document_number"]'=>$this->viewVars['qcDocument']["QcDocument"]["document_number"],
@@ -1026,6 +963,93 @@ public function _generate_template_content($fields = null, $record = null, $mode
 		return $this->_generate_pdf_file($header_file,$contents,$filenamae,$record[$model]['id']);
 }
 
+
+protected function _render_template_child_forms($contents, $record, $model, $childTableFields) {
+	$childTables = $this->DocumentDownload->CustomTable->find('all',array(
+		'recursive'=>-1,
+		'fields'=>array(
+			'CustomTable.id',
+			'CustomTable.table_name',
+			'CustomTable.name',
+			'CustomTable.table_version',
+			'CustomTable.table_type',
+			'CustomTable.qc_document_id',
+			'CustomTable.custom_table_id',
+			'CustomTable.display_field',
+			'CustomTable.fields',
+			'CustomTable.form_layout',
+		),
+		'conditions'=>array(
+			'CustomTable.custom_table_id'=>$record['CustomTable']['id'])
+	));
+	$parent = $record[$model];
+	$companyId = $this->Session->read('User.company_id');
+	$linkedTables = $this->_pdf_linked_document_tables(
+		$this->DocumentDownload->CustomTable,
+		$companyId,
+		isset($parent['qc_document_id']) ? $parent['qc_document_id'] : $record['CustomTable']['qc_document_id'],
+		array('CustomTable.id', 'CustomTable.name', 'CustomTable.table_name', 'CustomTable.fields', 'CustomTable.qc_document_id')
+	);
+	foreach ($linkedTables as &$linkedTable) {
+		$linkedTable['isLinkedDocument'] = true;
+	}
+	unset($linkedTable);
+	$childTables = array_merge($childTables, $linkedTables);
+	$this->loadModel('PdfTemplate');
+	$configuration = json_decode((string)$childTableFields, true);
+	$replacements = array();
+	$append = '';
+	foreach ($childTables as $childTable) {
+		$child = $childTable['CustomTable'];
+		$tableName = $child['table_name'];
+		$fields = $this->PdfTemplate->orderedChildFields($child, $configuration);
+		if (!$fields) {
+			continue;
+		}
+
+		$childModel = Inflector::classify($tableName);
+		$this->loadModel($childModel);
+		$conditions = array($childModel . '.parent_id' => $record[$model]['id']);
+		if (!empty($childTable['isLinkedDocument'])) {
+			$conditions[$childModel . '.company_id'] = $companyId;
+			$conditions[$childModel . '.custom_table_id'] = $child['id'];
+			$conditions[$childModel . '.qc_document_id'] = $child['qc_document_id'];
+		}
+		if ($this->$childModel->hasField('soft_delete')) {
+			$conditions[$childModel . '.soft_delete'] = 0;
+		}
+		$rows = $this->$childModel->find('all', array('conditions' => $conditions));
+		$markup = '';
+		if ($rows) {
+			$markup = '<div style="clear:both;margin-bottom:25px"><h2>' . h($child['name'])
+				. '</h2><table width="100%" border="1" cellspacing="1" cellpadding="5"><thead><tr>';
+			foreach ($fields as $field) {
+				$markup .= '<th>' . h(base64_decode($field['field_label'])) . '</th>';
+			}
+			$markup .= '</tr></thead><tbody>';
+			foreach ($rows as $row) {
+				$markup .= '<tr>';
+				foreach ($fields as $field) {
+					$result = $this->field_render($field, $row, $childModel);
+					$markup .= '<td>' . ($result ? $result['value'] : '') . '&nbsp;</td>';
+				}
+				$markup .= '</tr>';
+			}
+			$markup .= '</tbody></table></div>';
+		}
+		if (strpos($contents, $tableName) !== false) {
+			$replacements[$tableName] = $markup;
+		} else {
+			$append .= $markup;
+		}
+	}
+	$contents = strtr($contents, $replacements);
+	if ($append === '') {
+		return $contents;
+	}
+	$bodyEnd = strripos($contents, '</body>');
+	return $bodyEnd === false ? $contents . $append : substr_replace($contents, $append, $bodyEnd, 0);
+}
 
 public function _generate_content($fields = null, $record = null, $model = null,$fontsize = null,$fontface = null){
 	$this->set('fontsize',$fontsize);

@@ -141,7 +141,9 @@ public function add() {
 		$this->request->data['ApprovalProcess']['applicable_to'] = json_encode($applicableTo);
 		if ($this->ApprovalProcess->save($this->request->data)) {
 			foreach($this->request->data['ApprovalStep']['steps'] as $approvalStep){
-				$approvalStep['who_can_approve'] = ($approvalStep['who_can_approve'] ?? '') === 'creator' ? 'creator' : 'respondent';
+				$whoCanApprove = $approvalStep['who_can_approve'] ?? 'respondent';
+				$approvalStep['who_can_approve'] = in_array($whoCanApprove, array('creator', 'respondent', 'any'), true)
+					? $whoCanApprove : 'respondent';
 				if(isset($approvalStep['send_to_users']) && is_array($approvalStep['send_to_users'])) $approvalStep['send_to_users'] = json_encode(array_values(array_filter($approvalStep['send_to_users'])));
 				else $approvalStep['send_to_users'] = null;
 				$approvalStep['send_to_designation'] = $this->_encodeStepDesignations(isset($approvalStep['send_to_designation']) ? $approvalStep['send_to_designation'] : array());
@@ -230,7 +232,9 @@ public function edit($id = null) {
 		if ($this->ApprovalProcess->save($this->request->data)) {
 			$this->loadModel('ApprovalStep');
 			foreach($this->request->data['ApprovalStep']['steps'] as $approvalStep){
-				$approvalStep['who_can_approve'] = ($approvalStep['who_can_approve'] ?? '') === 'creator' ? 'creator' : 'respondent';
+				$whoCanApprove = $approvalStep['who_can_approve'] ?? 'respondent';
+				$approvalStep['who_can_approve'] = in_array($whoCanApprove, array('creator', 'respondent', 'any'), true)
+					? $whoCanApprove : 'respondent';
 				if(isset($approvalStep['send_to_users']) && is_array($approvalStep['send_to_users'])) $approvalStep['send_to_users'] = json_encode(array_values(array_filter($approvalStep['send_to_users'])));
 				else $approvalStep['send_to_users'] = null;
 				$approvalStep['send_to_designation'] = $this->_encodeStepDesignations(isset($approvalStep['send_to_designation']) ? $approvalStep['send_to_designation'] : array());

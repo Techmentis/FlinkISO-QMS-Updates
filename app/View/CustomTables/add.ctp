@@ -32,6 +32,12 @@
 					<?php echo "<div class='col-md-2'>".$this->Form->input('password',array('type'=>'password', 'class'=>'form-control',)) . '</div>'; ?>
 					<?php echo "<div class='col-md-2'>".$this->Form->input('re-password',array('type'=>'password', 'class'=>'form-control',)) . '</div>'; ?>				
 					<?php echo "<div class='col-md-3'>".$this->Form->input('approval_process_id',array( 'class'=>'form-control',)) . '</div>'; ?>
+                        <div class="col-md-3">
+                            <?php echo $this->Form->input('submit_auth_required', array(
+                                'type' => 'radio', 'legend' => __('Require login password on submit'),
+                                'options' => array(1 => __('Yes'), 0 => __('No')), 'default' => 0
+                            )); ?>
+                        </div>
 					<?php 
 					if(!empty($this->request->params['named']['qc_document_id'])){						
 						echo "<div class='col-md-12 hide'>".$this->Form->hidden('qc_document_id',array('class'=>'form-control','default'=>$this->request->params['named']['qc_document_id'])) . '</div>';					

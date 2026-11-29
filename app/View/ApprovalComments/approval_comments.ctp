@@ -3,6 +3,10 @@
 $approvalRecipientIds = array_filter(array($this->Session->read('User.id'), $this->Session->read('User.employee_id')));
 $approval_step_id = $currentStep['ApprovalStep']['id'] ?? $this->request->params['named']['approval_step_id'] ?? '';
 $responseButtons = array();
+$nextApproverLabel = array(
+    'text' => h(!empty($nextApprovalStep['ApprovalStep']['title']) ? $nextApprovalStep['ApprovalStep']['title'] : __('Select next approvers')),
+    'data-next-approver-label' => '1',
+);
 ?>
 <div class="row">
     <?php $approvalStatuses = array(0=>__('Pending'),1=>__('Approved'),2=>__('Not Approved')); if(!empty($previousApprovalStep['ApprovalStep'])) $approvalStatuses[3] = __('Return to Previous Step'); ?>
@@ -48,9 +52,11 @@ $responseButtons = array();
                         $replayClass = 'fa-mail-reply';
                         $iClass = 'green';
                     }
+                    $isCommentRecipient = in_array($approvalComment['ApprovalComment']['user_id'], $approvalRecipientIds, true);
+                    $creatorCanDecideComment = !empty($anyCreatorCanApprove) && !empty($approvalComment['ApprovalComment']['user_id']);
                     $canReplyToComment = $approvalComment['Approval']['status'] != 1
                         && (int)$approvalComment['ApprovalComment']['response_status'] === 0
-                        && in_array($approvalComment['ApprovalComment']['user_id'], $approvalRecipientIds, true);
+                        && ($isCommentRecipient || $creatorCanDecideComment);
                     if($approvalComment['Approval']['status'] != 1 && empty($approvalComment['ApprovalComment']['response']) && $approvalComment['ApprovalComment']['response_status'] != 1){
                         $replayClass = $replayClass .' bg-yellow';
                     }?>
@@ -83,7 +89,7 @@ $responseButtons = array();
                                 }
                             } ?>
                         </div>
-                        <?php if($approvalComment['Approval']['status'] != 1 && $approvalComment['ApprovalComment']['response_status'] == 0  && $canDecideApproval && ($approvalComment['ApprovalComment']['user_id'] == $this->Session->read('User.id') || $approvalComment['ApprovalComment']['user_id'] == $this->Session->read('User.employee_id'))){
+                        <?php if($canReplyToComment && $canDecideApproval){
                             ?>
                             <div class="col-md-12">
                                 <?php echo $this->Form->hidden('comments',
@@ -98,6 +104,7 @@ $responseButtons = array();
                                 ));?>
                                 <?php
                                 $rowStatuses = $approvalStatuses;
+                                if (!$isCommentRecipient) unset($rowStatuses[0]);
                                 if (!$creatorCanApprove && in_array($prepared_by, $approvalRecipientIds, true)) {
                                     unset($rowStatuses[1]);
                                 }
@@ -111,7 +118,7 @@ $responseButtons = array();
                                         echo $this->Form->input('ApprovalComment.'.$approvalComment['ApprovalComment']['id'].'.next_approver_ids',array(
                                         'id'=>$approvalComment['ApprovalComment']['id'].'NextApproverId',
                                         'type'=>'select','multiple'=>true,'options'=>$nextApproversList,'data-placeholder'=>'Select next approvers',
-                                        'label'=>$nextApprovalUserLabel,'class'=>'form-control'
+                                        'label'=>$nextApproverLabel,'class'=>'form-control'
                                         ));
                                         if(empty($nextApproversList)) echo '<small class="text-danger">' . h(__('No eligible users are configured for the next step.')) . '</small>';
                                         echo '</div>';
@@ -168,7 +175,10 @@ if($approvalComment['Approval']['status'] != 1 && empty($approvalComment['Approv
 </div>
 <?php } else { ?>
 <!-- Add first response  -->
-<?php if($approval['Approval']['approval_status'] == 0){ ?>
+<?php
+$isApprovalRecipient = in_array($approval['Approval']['user_id'], $approvalRecipientIds, true);
+$canActOnApproval = $isApprovalRecipient || (!empty($anyCreatorCanApprove) && !empty($approval['Approval']['user_id']));
+if($approval['Approval']['approval_status'] == 0){ ?>
     <div class="col-md-12">
         <ul class="timeline">
             <li>
@@ -182,7 +192,7 @@ if($approvalComment['Approval']['status'] != 1 && empty($approvalComment['Approv
                     <div class="timeline-footer">
                         <div class="row">
                             <div class="col-md-12">
-                                <?php if(in_array($approval['Approval']['user_id'], $approvalRecipientIds, true)){
+                                <?php if($isApprovalRecipient){
                                     $replyTo = $approval['Approval']['from'];
                                     $fixedRecipient = !empty($approval['Approval']['approval_step_id']);
                                     echo $this->Form->input('approval.'.$approval['Approval']['id'].'.user_id', array(
@@ -196,7 +206,7 @@ if($approvalComment['Approval']['status'] != 1 && empty($approvalComment['Approv
                                     echo $approval['User']['name'];
                                 }
                                 ?>&nbsp;
-                                <?php if(in_array($approval['Approval']['user_id'], $approvalRecipientIds, true)){
+                                <?php if($canActOnApproval){
                                     echo $this->Form->input('approval.'.$approval['Approval']['id'].'.response',array(
                                     'id'=>$approval['Approval']['id'].'ResponseTxt',
                                     'label'=>false,'type'=>'textarea','class'=>'form-control'));
@@ -210,8 +220,9 @@ if($approvalComment['Approval']['status'] != 1 && empty($approvalComment['Approv
                             <div class="col-md-12">
 
                                 <?php
-                                if ($canDecideApproval && in_array($approval['Approval']['user_id'], $approvalRecipientIds, true)) {
+                                if ($canDecideApproval && $canActOnApproval) {
                                     $rowStatuses = $approvalStatuses;
+                                    if (!$isApprovalRecipient) unset($rowStatuses[0]);
                                     if (!$creatorCanApprove && in_array($prepared_by, $approvalRecipientIds, true)) {
                                         unset($rowStatuses[1]);
                                     }
@@ -221,12 +232,12 @@ if($approvalComment['Approval']['status'] != 1 && empty($approvalComment['Approv
                                         'default' => 0,
                                     ));
                                 }
-                                if(!empty($nextApprovalStep['ApprovalStep']) && $canDecideApproval && in_array($approval['Approval']['user_id'], $approvalRecipientIds, true)){
+                                if(!empty($nextApprovalStep['ApprovalStep']) && $canDecideApproval && $canActOnApproval){
                                     echo '<div id="'.$approval['Approval']['id'].'NextApproverWrap" style="display:'.(!empty($nextApproverRequired) ? 'block' : 'none').'">';
                                         echo $this->Form->input('ApprovalComment.'.$approval['Approval']['id'].'.next_approver_ids',array(
                                         'id'=>$approval['Approval']['id'].'NextApproverId',
                                         'type'=>'select','multiple'=>true,'options'=>$nextApproversList,'data-placeholder'=>'Select next approvers',
-                                        'label'=>$nextApprovalUserLabel,'class'=>'form-control'
+                                        'label'=>$nextApproverLabel,'class'=>'form-control'
                                         ));
                                         if(empty($nextApproversList)) echo '<small class="text-danger">' . h(__('No eligible users are configured for the next step.')) . '</small>';
                                         echo '</div>';
@@ -234,7 +245,7 @@ if($approvalComment['Approval']['status'] != 1 && empty($approvalComment['Approv
                             </div>
                             <div class="col-md-12">
                                 <div id="<?php echo $approval['Approval']['id']?>_td_to_update"><?php
-                                if(in_array($approval['Approval']['user_id'], $approvalRecipientIds, true)){
+                                if($canActOnApproval){
                                     $responseButtons[] = array('id' => $approval['Approval']['id'], 'buttonSuffix' => '_link_new', 'approvalId' => $approval['Approval']['id']);
                                     echo '<button type="button" class="btn btn-sm btn-success" id="'.h($approval['Approval']['id']).'_link_new">'.h(__('Reply')).'</button>';
 
@@ -291,7 +302,15 @@ if($approvalComment['Approval']['status'] != 1 && empty($approvalComment['Approv
 <?php } ?>
 <?php } ?>
 <?php if ($responseButtons) { ?>
-    <?php echo $this->Html->script('approval-response'); ?>
+    <?php
+    $responseAuthConfigId = null;
+    if (!empty($responseSubmitAuth['submit_auth_required'])) {
+        $responseAuthConfigId = 'approval-submit-auth-' . $approval['Approval']['id'];
+        echo $this->element('form_submit_auth', array('tableId' => $responseSubmitAuth['id'], 'purpose' => 'response',
+            'configId' => $responseAuthConfigId));
+    }
+    ?>
+    <?php echo $this->Html->script('approval-response.js?v=' . filemtime(WWW_ROOT . 'js/approval-response.js'), array('plugin' => false)); ?>
     <script>
         window.bindApprovalResponses(<?php echo json_encode(array(
             'buttons' => $responseButtons,
@@ -299,6 +318,7 @@ if($approvalComment['Approval']['status'] != 1 && empty($approvalComment['Approv
             'recordId' => $approval['Approval']['record'],
             'recordModel' => $approval['Approval']['model_name'],
             'stepId' => $approval_step_id,
+            'submitAuthConfigId' => $responseAuthConfigId,
             'messages' => array(
                 'session' => __('Your session has expired. Sign in again to respond.'),
                 'permission' => __('This approval is unavailable or you do not have permission to respond.'),

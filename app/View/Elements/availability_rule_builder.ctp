@@ -37,8 +37,8 @@ if(!window.FlinkisoAvailabilityRules){
 .availability-rule-builder .availability-condition.rule-has-else{grid-template-columns:minmax(180px,2fr) minmax(130px,1fr) minmax(180px,2fr) minmax(125px,1fr) minmax(150px,1fr) auto;min-width:900px}
 .availability-rule-builder .rule-conditions+.rule-else-control{width:190px;margin:8px 0}
 .availability-rule-builder .rule-control{display:block;margin:0;min-width:0;font-weight:normal}
-.availability-rule-builder .rule-control>span{display:block;font-size:12px;color:#666;margin-bottom:3px}
-.availability-rule-builder .rule-else-control>span{font-weight:bold}
+.availability-rule-builder .rule-control>span,.availability-rule-builder .availability-condition .rule-field-label{display:block;font-size:12px;color:#666;margin:0 0 3px;font-weight:normal}
+.availability-rule-builder .rule-control.rule-else-control>span{font-weight:bold}
 .availability-rule-builder .rule-control select{width:100%;min-width:0}
 .availability-rule-builder .rule-connector{margin:10px 0 2px}
 .availability-rule-builder .rule-join{width:90px;font-weight:bold}
@@ -178,6 +178,13 @@ if(!window.FlinkisoAvailabilityRules){
         if(noValues)values.val([]);
         values.prop('disabled',noValues||!options.length).attr('data-placeholder',noValues?'No value needed':options.length?'Choose values':'No available values').trigger('chosen:updated');
     }
+    var nextConditionControl=0;
+    function appendConditionControl(row, caption, select){
+        var id='availability-condition-control-'+(++nextConditionControl);
+        var holder=$('<div class="rule-control"></div>').appendTo(row);
+        $('<label/>',{'class':'rule-field-label','for':id,text:caption}).appendTo(holder);
+        select.attr('id',id).appendTo(holder);
+    }
     function addCondition(rule, data){
         data=data||{source:'',field:'',operator:'in',values:[]};
         var fields=[['','Choose what to check']];
@@ -186,14 +193,10 @@ if(!window.FlinkisoAvailabilityRules){
         var connector=$('<div class="rule-connector"></div>').appendTo(block);
         select([['and','AND'],['or','OR']],'rule-join',data.join||rule.data('default-join')||'and','Join with previous condition').appendTo(connector);
         var c=$('<div class="availability-condition"></div>').appendTo(block);
-        var fieldHolder=$('<label class="rule-control"><span>What to check</span></label>').appendTo(c);
-        select(fields,'rule-field',fieldKey(data),'What to check').appendTo(fieldHolder);
-        var operatorHolder=$('<label class="rule-control"><span>Comparison</span></label>').appendTo(c);
-        select([['in','is any of'],['not_in','is none of'],['empty','is empty'],['not_empty','is not empty']],'rule-operator',data.operator,'Operator').appendTo(operatorHolder);
-        var holder=$('<div class="rule-control"><span>Value(s)</span></div>').appendTo(c);
-        $('<select multiple class="form-control input-sm rule-values" aria-label="Condition values"></select>').appendTo(holder);
-        var visibility=$('<label class="rule-control"><span>Visibility</span></label>').appendTo(c);
-        select([['show','Show'],['hide','Hide'],['readonly','Read-only']],'rule-visibility rule-row-visibility',data.visibility||rule.data('default-visibility')||'show','Condition visibility').appendTo(visibility);
+        appendConditionControl(c,'What to check',select(fields,'rule-field',fieldKey(data),'What to check'));
+        appendConditionControl(c,'Comparison',select([['in','is any of'],['not_in','is none of'],['empty','is empty'],['not_empty','is not empty']],'rule-operator',data.operator,'Comparison'));
+        appendConditionControl(c,'Value(s)',$('<select multiple class="form-control input-sm rule-values" aria-label="Condition values"></select>'));
+        appendConditionControl(c,'Visibility',select([['show','Show'],['hide','Hide'],['readonly','Read-only']],'rule-visibility rule-row-visibility',data.visibility||rule.data('default-visibility')||'show','Condition visibility'));
         $('<button type="button" class="btn btn-sm btn-link rule-remove-condition" title="Remove this condition">Remove</button>').appendTo(c);
         valuesFor(c,$.map(data.values||[],String));
         if($.fn.chosen){c.find('select').chosen({width:'100%',disable_search_threshold:10,search_contains:true});connector.find('select').chosen({width:'90px',disable_search:true});}

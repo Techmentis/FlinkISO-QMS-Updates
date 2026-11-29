@@ -143,4 +143,43 @@ public $belongsTo = array(
 
 
 
+/**
+ * Resolve saved column order against current child form definitions.
+ */
+public function orderedChildFields($child, $configuration) {
+    $fields = array();
+    $aliases = array();
+    foreach ((array)json_decode($child['fields'], true) as $field) {
+        $fields[$field['field_name']] = $field;
+        if (!empty($field['linked_to_field_name'])) {
+            $aliases[$field['linked_to_field_name']] = $field['field_name'];
+        }
+    }
+
+    $ordered = array();
+    foreach ((array)$configuration as $entry) {
+        if (is_string($entry)) {
+            $entry = json_decode($entry, true);
+        }
+        if (empty($entry['fields']) || !is_string($entry['fields'])) {
+            continue;
+        }
+        $matches = !empty($entry['id']) ? $entry['id'] === $child['id']
+            : isset($entry['name']) && $entry['name'] === $child['table_name'];
+        if (!$matches) {
+            continue;
+        }
+        foreach (explode(',', $entry['fields']) as $name) {
+            $name = trim($name);
+            if (!isset($fields[$name]) && isset($aliases[$name])) {
+                $name = $aliases[$name];
+            }
+            if (isset($fields[$name])) {
+                $ordered[$name] = $fields[$name];
+            }
+        }
+        break;
+    }
+    return $ordered + $fields;
+}
 }

@@ -113,7 +113,6 @@
                   <?php } ?>
                 </ul>
               </li>
-              <?php echo $this->element('language_menu'); ?>
               <li><a href="#"><i class="fa fa-refresh fa-spin" aria-hidden="true" id="uni-ajaxload"></i> </a></li>
             </ul>
             <!-- Navbar Right Menu -->
