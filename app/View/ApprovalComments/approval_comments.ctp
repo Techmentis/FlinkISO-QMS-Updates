@@ -53,7 +53,7 @@ $nextApproverLabel = array(
                         $iClass = 'green';
                     }
                     $isCommentRecipient = in_array($approvalComment['ApprovalComment']['user_id'], $approvalRecipientIds, true);
-                    $creatorCanDecideComment = !empty($anyCreatorCanApprove) && !empty($approvalComment['ApprovalComment']['user_id']);
+                    $creatorCanDecideComment = !empty($creatorCanApprove) && !empty($approvalComment['ApprovalComment']['user_id']);
                     $canReplyToComment = $approvalComment['Approval']['status'] != 1
                         && (int)$approvalComment['ApprovalComment']['response_status'] === 0
                         && ($isCommentRecipient || $creatorCanDecideComment);
@@ -177,7 +177,7 @@ if($approvalComment['Approval']['status'] != 1 && empty($approvalComment['Approv
 <!-- Add first response  -->
 <?php
 $isApprovalRecipient = in_array($approval['Approval']['user_id'], $approvalRecipientIds, true);
-$canActOnApproval = $isApprovalRecipient || (!empty($anyCreatorCanApprove) && !empty($approval['Approval']['user_id']));
+$canActOnApproval = $isApprovalRecipient || (!empty($creatorCanApprove) && !empty($approval['Approval']['user_id']));
 if($approval['Approval']['approval_status'] == 0){ ?>
     <div class="col-md-12">
         <ul class="timeline">

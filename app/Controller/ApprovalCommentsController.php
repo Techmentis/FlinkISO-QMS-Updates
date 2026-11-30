@@ -43,7 +43,6 @@ class ApprovalCommentsController extends AppController {
         $this->set(array(
             'creatorApprovalMode' => $creatorApproval !== null,
             'creatorCanApprove' => $creatorApproval === true || $anyCreatorCanApprove,
-            'anyCreatorCanApprove' => $anyCreatorCanApprove,
             'canDecideApproval' => $anyCreatorCanApprove || ($creatorApproval ?? $this->_can_decide_approval($approval)),
         ));
         $approversLists = $this->_get_approver_list();        
@@ -105,18 +104,17 @@ class ApprovalCommentsController extends AppController {
         return $this->approvalActorSteps[$companyId][$stepId];
     }
 
-    private function _approval_record_is_creator($approval, $requireCurrentStep = false) {
+    private function _is_approval_creator($approval) {
+        $userId = $this->Session->read('User.id');
+        if (!$userId || ($approval['created_by'] ?? null) !== $userId) return false;
+
         $model = $approval['model_name'];
         $this->loadModel($model);
-        $conditions = array($model.'.id'=>$approval['record'], $model.'.company_id'=>$approval['company_id']);
-        if ($requireCurrentStep) {
-            if (!$this->$model->hasField('approval_step_id')) return false;
-            $conditions[$model.'.approval_step_id'] = $approval['approval_step_id'];
-            if ($this->$model->hasField('soft_delete')) $conditions[$model.'.soft_delete'] = 0;
-        }
-        $record = $this->$model->find('first', array('recursive'=>-1, 'fields'=>array($model.'.created_by'),
-            'conditions'=>$conditions));
-        return !empty($record[$model]['created_by']) && $record[$model]['created_by'] === $this->Session->read('User.id');
+        if (!$this->$model->hasField('approval_step_id')) return false;
+        $conditions = array($model.'.id'=>$approval['record'], $model.'.company_id'=>$approval['company_id'],
+            $model.'.approval_step_id'=>$approval['approval_step_id']);
+        if ($this->$model->hasField('soft_delete')) $conditions[$model.'.soft_delete'] = 0;
+        return $this->$model->find('count', array('recursive'=>-1, 'conditions'=>$conditions)) > 0;
     }
 
     // Null means this approval uses respondent rules.
@@ -124,13 +122,13 @@ class ApprovalCommentsController extends AppController {
         $approval = $approval['Approval'] ?? array();
         $step = $this->_approval_actor_step($approval);
         if (($step['who_can_approve'] ?? '') !== 'creator') return null;
-        return $this->_approval_record_is_creator($approval);
+        return $this->_is_approval_creator($approval);
     }
 
     protected function _any_creator_can_approve($approval) {
         $approval = $approval['Approval'] ?? array();
         $step = $this->_approval_actor_step($approval);
-        if (($step['who_can_approve'] ?? '') !== 'any' || !$this->_approval_record_is_creator($approval, true)) return false;
+        if (($step['who_can_approve'] ?? '') !== 'any' || !$this->_is_approval_creator($approval)) return false;
         $userId = $this->Session->read('User.id');
         $employeeId = $this->Session->read('User.employee_id');
         $userIds = array_values(array_filter(array($userId, $employeeId)));
@@ -222,8 +220,8 @@ class ApprovalCommentsController extends AppController {
         }
         if (!$company || ($pending['company_id'] ?? null) !== $company || (int)($pending['soft_delete'] ?? 1) !== 0
             || (int)($pending['status'] ?? 0) === 1 || (int)($pending['approval_status'] ?? 0) !== 0
-            || !$recipientId || !(in_array($recipientId, $currentUserIds, true) && ($creatorApproval ?? $this->_can_decide_approval($approval))
-                || $this->_any_creator_can_approve($approval))) {
+            || !$recipientId || !($creatorApproval === true || $this->_any_creator_can_approve($approval)
+                || ($creatorApproval === null && in_array($recipientId, $currentUserIds, true) && $this->_can_decide_approval($approval)))) {
             $this->response->statusCode(403);
             $this->response->body(json_encode(array('next_approver_required' => false)));
             return $this->response;
@@ -318,7 +316,7 @@ class ApprovalCommentsController extends AppController {
         $anyCreator = $this->_any_creator_can_approve($activeApproval);
         $isDecision = in_array((string)$approval_status, array('1', '2', '3'), true);
         $actorStep = $this->_approval_actor_step($activeApproval['Approval'] ?? array());
-        if ($isDecision || ($actorStep['who_can_approve'] ?? '') === 'any') {
+        if ($isDecision || in_array($actorStep['who_can_approve'] ?? '', array('creator', 'any'), true)) {
             $pendingApproval = !empty($activeApproval['Approval'])
                 && (int)$activeApproval['Approval']['soft_delete'] === 0
                 && (int)$activeApproval['Approval']['status'] !== 1
@@ -341,7 +339,8 @@ class ApprovalCommentsController extends AppController {
             }
             $isRecipient = in_array($recipientId, $currentUserIds, true);
             $mayAct = $isDecision
-                ? ($anyCreator || ($isRecipient && ($creatorApproval ?? $this->_can_decide_approval($activeApproval))))
+                ? ($creatorApproval === true || $anyCreator
+                    || ($creatorApproval === null && $isRecipient && $this->_can_decide_approval($activeApproval)))
                 : $isRecipient;
             if (!$pendingApproval || !$recipientId || !$mayAct) {
                 if ((int)$approval_status === 3) {
