@@ -210,7 +210,6 @@
 				<?php		
 				$f = $f+1;
 				echo $this->Form->hidden('count',array('default'=>$f));
-				echo $this->Form->hidden('id',array());
 				echo $this->Form->hidden('custom_table_id',array('default'=>$this->request->data['CustomTable']['custom_table_id']));
 				// echo $this->Form->hidden('qc_document_id',array());
 				echo $this->Form->hidden('process_id',array());
@@ -260,6 +259,7 @@
 				</div>
 			</div>
 			<?php echo $this->Html->image('indicator.gif', array('id' => 'submit-indicator')); ?>
+			<?php echo $this->Form->hidden('CustomTable.id', array('value' => $this->request->data['CustomTable']['id'])); ?>
 			<?php echo $this->Form->end(); ?>
 			<?php echo $this->fetch('formBuilderCheckout'); ?>
                 <?php

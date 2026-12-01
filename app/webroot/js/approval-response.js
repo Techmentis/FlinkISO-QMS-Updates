@@ -5,6 +5,32 @@
         return $(window.document.getElementById(id));
     }
 
+    function isRecordField(field, model) {
+        const name = field.name || '';
+        return name.startsWith('data[' + model + ']') || name.startsWith('data[Chd') ||
+            name.startsWith('data[Files]') || name.startsWith('data[belongsTos]');
+    }
+
+    function trackRecordChanges(form, model) {
+        if (form.data('approvalRecordTracked')) return;
+        form.data('approvalRecordTracked', true);
+        form.on('input.approvalRecord change.approvalRecord', ':input[name]', function (event, choice) {
+            if (isRecordField(this, model) && (event.originalEvent || choice && (choice.selected || choice.deselected))) {
+                form.data('approvalRecordDirty', true);
+            }
+        });
+    }
+
+    function hasRecordChanges(form, model) {
+        return form.data('approvalRecordDirty') || form.find('textarea:enabled').get().some(function (field) {
+            if (!isRecordField(field, model)) return false;
+            const editor = window.tinymce && window.tinymce.get(field.id);
+            if (editor && editor.isDirty()) return true;
+            const ckeditor = window.CKEDITOR && window.CKEDITOR.instances[field.id];
+            return ckeditor ? ckeditor.checkDirty() : field.value !== field.defaultValue;
+        });
+    }
+
     window.bindApprovalResponses = function (config) {
         config.buttons.forEach(function (row) {
             const button = byId(row.id + row.buttonSuffix);
@@ -14,9 +40,10 @@
             const approvers = byId(row.id + 'NextApproverId');
             const replyRecipient = byId(row.id + 'UserTo');
             const picker = byId(row.id + 'NextApproverWrap');
-            const recordSubmit = button.closest('form').filter(function () {
+            const recordForm = button.closest('form').filter(function () {
                 return this.id === config.recordModel + 'EditForm';
-            }).find('[type="submit"][id^="submit_id_"]');
+            });
+            const recordSubmit = recordForm.find('[type="submit"][id^="submit_id_"]');
             const steps = $('[data-approval-steps-for]').filter(function () {
                 return $(this).attr('data-approval-steps-for') === config.recordId;
             }).find('[data-approval-step-id]');
@@ -129,7 +156,11 @@
 
             options.on('change', checkStatus);
             if (options.length) {
-                recordSubmit.hide();
+                if (recordSubmit.length) {
+                    trackRecordChanges(recordForm, config.recordModel);
+                    recordSubmit.filter('input').val(config.messages.saveChanges);
+                    recordSubmit.filter('button').text(config.messages.saveChanges);
+                }
                 checkStatus();
             }
 
@@ -137,6 +168,11 @@
                 if (button.prop('disabled')) return;
                 const decision = options.filter(':checked').val();
                 if (options.length && decision === undefined) return;
+                if (options.length && recordSubmit.length && hasRecordChanges(recordForm, config.recordModel)) {
+                    error.text(config.messages.saveBeforeResponse);
+                    recordSubmit.first().trigger('focus');
+                    return;
+                }
                 if ((decision === '1' || decision === '3') && !statusReady) {
                     checkStatus();
                     return;
@@ -190,7 +226,9 @@
                         button.remove();
                         recordSubmit.show();
                         byId(row.id + '_td_to_update').empty().append(reply);
-                        if (decision === '3' && savedStepId) {
+                        if (recordForm.length && savedStepId !== undefined && savedStepId !== config.stepId) {
+                            window.setTimeout(function () { window.location.reload(); }, 800);
+                        } else if (decision === '3' && savedStepId) {
                             window.setTimeout(function () { window.location.replace(window.location.href); }, 800);
                         }
                     }).fail(function (xhr) {

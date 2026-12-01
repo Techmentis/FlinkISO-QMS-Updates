@@ -325,6 +325,8 @@ if($approval['Approval']['approval_status'] == 0){ ?>
                 'statusError' => __('Could not check the next approval step. Click the response button to retry.'),
                 'previousStatusError' => __('Could not check the previous approval step. Click the response button to retry.'),
                 'submitError' => __('Could not send the approval response. Please try again.'),
+                'saveChanges' => __('Save changes'),
+                'saveBeforeResponse' => __('Save your record changes before responding to the approval.'),
                 'response' => __('Add Response'),
                 'approvers' => __('Select one or more next approvers.'),
                 'returnStep' => __('Return this record to the previous approval step?'),

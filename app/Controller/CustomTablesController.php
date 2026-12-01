@@ -1471,6 +1471,9 @@ class CustomTablesController extends AppController {
         if (!$this->request->is('ajax')) return false;
         $this->autoRender = false;
         $this->response->type('json');
+        if ($statusCode === 422 && $this->response->httpCodes(422) === null) {
+            $this->response->httpCodes(array(422 => 'Unprocessable Content'));
+        }
         $this->response->statusCode($statusCode);
         $this->response->body(json_encode(array(
             'success' => (bool)$success,
@@ -2845,6 +2848,13 @@ class CustomTablesController extends AppController {
         $table['submit_auth_required'] = (int)$required;
     }
 
+    private function _validate_recreate_submission($id) {
+        // The form ID is the last builder value. PHP can truncate larger POSTs.
+        if (!$id || ($this->request->data['CustomTable']['id'] ?? null) !== $id) {
+            throw new BadRequestException(__('The form submission was incomplete. Reload the editor and check the server PHP input limit if this keeps happening.'));
+        }
+    }
+
     private function _prepare_recreate_password() {
         $table = &$this->request->data['CustomTable'];
         $password = $table['password'] ?? '';
@@ -3112,6 +3122,7 @@ class CustomTablesController extends AppController {
             $newPasswordHash = null;
             if (!$skip) {
                 try {
+                    $this->_validate_recreate_submission($id);
                     $this->_normalize_submit_auth_required();
                     $newPasswordHash = $this->_prepare_recreate_password();
                 } catch (BadRequestException $e) {
@@ -3481,6 +3492,7 @@ class CustomTablesController extends AppController {
             $newPasswordHash = null;
             if (!$skip) {
                 try {
+                    $this->_validate_recreate_submission($id);
                     $newPasswordHash = $this->_prepare_recreate_password();
                 } catch (BadRequestException $e) {
                     if ($this->_ajax_generation_response(false, $e->getMessage(), 400)) return $this->response;

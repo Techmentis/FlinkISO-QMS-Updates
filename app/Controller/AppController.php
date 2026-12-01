@@ -939,10 +939,16 @@ class AppController  extends Controller {
             return $result;
         }
 
+        $model = $modelName ? ($this->{$modelName} ?? null) : null;
+        $schema = $model ? $model->schema() : null;
+        if (!is_array($schema) || !$schema) {
+            return $result;
+        }
+
         $namedParams = $this->request->params['named'];
-        $modelFields = array_keys($this->$modelName->schema());
+        $modelFields = array_keys($schema);
         $searchFields = array('name','title','document_number','clause','sub-clause','employee_number');
-        $displayField = $this->$modelName->displayField;
+        $displayField = $model->displayField;
         if ($displayField && !in_array($displayField, $searchFields)) $searchFields[] = $displayField;
 
         $searchConditions = array();
@@ -2793,7 +2799,6 @@ class AppController  extends Controller {
                 'srct' => $this->_qc_document_access_virtual_field(),
                 'user_access' => $this->_custom_table_access_virtual_field()
                 );
-                $conditions = $this->_check_request();
                 $accessConditions = array();
                 // if($this->Session->read('User.is_mr') == false){
                 //     $accessConditions = array(
@@ -4490,6 +4495,30 @@ class AppController  extends Controller {
         return false;
     }
 
+    private function _pending_approval_edit_redirect($modelName, $record) {
+        $named = $this->request->params['named'] ?? array();
+        if ($this->action !== 'edit' || empty($named['approval_id'])) return null;
+        if (!is_string($named['approval_id']) || empty($record['id'])
+            || ($this->request->params['pass'][0] ?? null) !== $record['id']
+            || ($record['company_id'] ?? null) !== $this->Session->read('User.company_id')) {
+            return false;
+        }
+
+        $this->loadModel('Approval');
+        $row = $this->Approval->find('first', array('recursive' => -1,
+            'fields' => array('Approval.status', 'Approval.approval_status', 'Approval.approval_step_id'),
+            'conditions' => array('Approval.id' => $named['approval_id'], 'Approval.model_name' => $modelName,
+                'Approval.record' => $record['id'], 'Approval.approval_mode' => 1, 'Approval.soft_delete' => 0)));
+        $approval = $row['Approval'] ?? array();
+        if (!$approval || (int)$approval['status'] === 1 || (int)$approval['approval_status'] !== 0
+            || (!empty($record['approval_step_id']) && $approval['approval_step_id'] !== $record['approval_step_id'])) {
+            return false;
+        }
+
+        return array('action' => 'edit', $record['id']) + array_intersect_key($named,
+            array_flip(array('approval_id', 'qc_document_id', 'custom_table_id', 'process_id', 'parent_record_id')));
+    }
+
     public function _add(){
         $modelName = $this->modelClass;
         $this->loadModel($modelName);
@@ -4501,6 +4530,10 @@ class AppController  extends Controller {
         if($this->action === 'edit' && !empty($this->request->data[$modelName]['id'])){
             $existingRecord = $this->$modelName->find('first', array('recursive' => -1,
                 'conditions' => array($modelName.'.id' => $this->request->data[$modelName]['id'])));
+        }
+        $pendingApprovalEdit = $this->_pending_approval_edit_redirect($modelName, $existingRecord[$modelName] ?? array());
+        if ($pendingApprovalEdit === false) {
+            return $this->_custom_form_error($modelName, __('This approval has changed. Reopen the record from the current approval before saving.'));
         }
         $dateRangeConfig = null;
         $requiredTabFields = (array)$this->_enforce_readonly_tabs($modelName, $existingRecord, $dateRangeConfig);
@@ -4699,7 +4732,7 @@ class AppController  extends Controller {
                 }
             }
 
-            if ($this->_show_approvals()) $this->_save_approvals($this->$modelName->id);
+            if (!$pendingApprovalEdit && $this->_show_approvals()) $this->_save_approvals($this->$modelName->id);
             if(!empty($childSaveFailures)){
                 $this->Session->setFlash(__('The main record was saved, but one or more child rows could not be saved. Please correct the child form and try again.'), 'default', array('class' => 'alert alert-danger'));
             }else{
@@ -4711,6 +4744,8 @@ class AppController  extends Controller {
             }catch(Exception $e){
                 CakeLog::write('error', 'Email trigger dispatch failed after record save: '.$e->getMessage());
             }
+            if ($pendingApprovalEdit) return $this->redirect($pendingApprovalEdit);
+
             // if parent record id is available, redirect to parent record view page
             $this->loadModel('QcDocument');
             $this->loadModel('CustomTable');
