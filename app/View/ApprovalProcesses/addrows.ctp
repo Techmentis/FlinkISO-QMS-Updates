@@ -1,5 +1,5 @@
 <tr class="colrows thiscol<?php echo $i?>">
-	<td><?php echo $this->Form->input('ApprovalStep.steps.'.$i.'.process_step',array('class'=>'form-control','label'=>false,'default'=>$i,'required'=>$required)) ?></td>
+	<td><?php echo $this->Form->input('ApprovalStep.steps.'.$i.'.process_step',array('class'=>'form-control approval-step-number','label'=>false,'default'=>$i,'required'=>$required)) ?></td>
 	<td><?php echo $this->Form->input('ApprovalStep.steps.'.$i.'.title',array('class'=>'form-control','label'=>false,'default'=>'Step-'.$i,'required'=>$required)) ?></td>
 	<td><?php echo $this->Form->input('ApprovalStep.steps.'.$i.'.comments',array('rows'=>2, 'class'=>'form-control','label'=>false,'required'=>$required)) ?></td>
 	<td><?php echo $this->Form->input('ApprovalStep.steps.'.$i.'.who_can_approve', array('type'=>'select', 'label'=>false, 'class'=>'form-control', 'options'=>array('creator'=>__('Creator'), 'respondent'=>__('Respondent / Approvers'), 'any'=>__('Any')), 'value'=>'respondent')); ?></td>

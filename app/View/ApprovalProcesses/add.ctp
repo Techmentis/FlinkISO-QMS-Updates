@@ -1,5 +1,6 @@
 <?php echo $this->Html->script(array('jquery.validate.min', 'jquery-form.min')); ?>
-<?php echo $this->fetch('script'); ?><div id="approvalProcesses_ajax">
+<?php echo $this->fetch('script'); ?>
+<?php echo $this->element('approval_step_number_validation'); ?><div id="approvalProcesses_ajax">
 	<?php echo $this->Session->flash();?>	
 
 	<div class="approvalProcesses ">
@@ -50,7 +51,7 @@
 									$required = true;
 									?>
 									<tr class="colrows thiscol<?php echo $i?>">
-										<td><?php echo $this->Form->input('ApprovalStep.steps.'.$i.'.process_step',array('class'=>'form-control','label'=>false,'default'=>$i,'required'=>$required)) ?></td>
+										<td><?php echo $this->Form->input('ApprovalStep.steps.'.$i.'.process_step',array('class'=>'form-control approval-step-number','label'=>false,'default'=>$i,'required'=>$required)) ?></td>
 										<td><?php echo $this->Form->input('ApprovalStep.steps.'.$i.'.title',array('class'=>'form-control','label'=>false,'default'=>'Step-'.$i,'required'=>$required)) ?></td>
 										<td><?php echo $this->Form->input('ApprovalStep.steps.'.$i.'.comments',array('rows'=>2, 'class'=>'form-control','label'=>false,'required'=>$required)) ?></td>
 										<td><?php echo $this->Form->input('ApprovalStep.steps.'.$i.'.who_can_approve', array('type'=>'select', 'label'=>false, 'class'=>'form-control', 'options'=>array('creator'=>__('Creator'), 'respondent'=>__('Respondent / Approvers'), 'any'=>__('Any')), 'value'=>'respondent')); ?></td>
@@ -117,7 +118,7 @@
 		$.validator.setDefaults({
 			ignore: null,
 			errorPlacement: function(error, element) {
-				if(element['context']['className'] == 'form-control select error'){
+				if(element.is('select.form-control.error')){
 					$(element).next().after(error); 		
 				}else{
 					$(element).after(error); 

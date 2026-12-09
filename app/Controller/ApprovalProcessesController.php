@@ -133,6 +133,7 @@ public function add() {
 	}
 
 	if ($this->request->is('post')) {
+		$this->_validateStepNumbers($this->request->data['ApprovalStep']['steps'] ?? array());
 		$this->request->data['ApprovalProcess']['system_table_id'] = $this->_get_system_table_id();
 		$this->ApprovalProcess->create();
 		
@@ -205,6 +206,7 @@ public function edit($id = null) {
 	}
 
 	if ($this->request->is('post') || $this->request->is('put')) {
+		$this->_validateStepNumbers($this->request->data['ApprovalStep']['steps'] ?? array(), $id);
 		// if(!isset($this->request->data['Approval']['ApprovalProcess']['publish'])){
 			$this->request->data[$this->modelClass]['publish'] = $this->request->data['Approval']['ApprovalProcess']['publish'];
 		// }
@@ -265,6 +267,39 @@ public function edit($id = null) {
 	$this->set(compact('count','published','unpublished'));	
 
 	$this->_commons();
+}
+
+protected function _validateStepNumbers(array $steps, $processId = null) {
+	$existingNumbers = array();
+	if ($processId !== null) {
+		$this->loadModel('ApprovalStep');
+		$existingNumbers = $this->ApprovalStep->find('list', array(
+			'fields' => array('ApprovalStep.id', 'ApprovalStep.process_step'),
+			'conditions' => array('ApprovalStep.approval_process_id' => $processId, 'ApprovalStep.soft_delete' => 0),
+			'recursive' => -1,
+		));
+	}
+
+	foreach ($steps as $step) {
+		if (!empty($step['id'])) {
+			unset($existingNumbers[$step['id']]);
+		}
+	}
+
+	$used = array();
+	foreach (array_merge(array_map(function ($step) {
+		return $step['process_step'] ?? null;
+	}, $steps), array_values($existingNumbers)) as $value) {
+		$number = is_numeric($value) ? (float)$value : null;
+		if ($number === null || floor($number) !== $number || $number < -2147483648 || $number > 2147483647) {
+			throw new BadRequestException(__('Enter a whole number for each approval step.'));
+		}
+		$number = (int)$number;
+		if (isset($used[$number])) {
+			throw new BadRequestException(__('Step number %s is already used. Enter a unique number for each approval step.', $number));
+		}
+		$used[$number] = true;
+	}
 }
 
 public function addrows($i = 0){
