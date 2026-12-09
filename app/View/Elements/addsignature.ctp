@@ -46,7 +46,7 @@
 								?>
 							<br />
 							<br />
-							<?php echo $this->Form->submit(__('Add'),array('id'=>'sign-add','data-dismiss'=>'modal', 'aria-hidden'=>'true', 'async' => 'false', 'class'=>'btn btn-md btn-success')); ?>
+							<?php echo $this->Form->button(__('Add'), array('type'=>'button', 'id'=>'sign-add', 'data-dismiss'=>'modal', 'class'=>'btn btn-md btn-success')); ?>
 							</div>
 							<p id="sign-menu"></p>
 						</div>
@@ -64,7 +64,7 @@
 </div>
 
 <script type="text/javascript">
-	$.validator.setDefaults({
+	$('#addsignform').validate({
 		ignore: null,
 		errorPlacement: function(error, element) {    		
 			if(element['context']['className'] == 'form-control select error'){
@@ -140,7 +140,6 @@
 		// $('.tooltip1').tooltip();
 		$("#sign-spin").hide();
 		$('#add-sign').modal('show');        
-		$('#addsignform').validate();
 		$("#loadsign").hide();
 
 		$("#close-signature-modal").on('click',function(){

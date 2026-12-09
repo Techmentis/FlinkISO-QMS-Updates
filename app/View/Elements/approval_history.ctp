@@ -18,6 +18,11 @@ else if($this->request->params['named']['prepared_by'])$prepared_by = $this->req
 <?php if($approvals){ ?>	
 	<style type="text/css">
 		.font-weight-bold{font-weight: 600;color: #3566b1 !important;}.table-border-dark{border: 1px solid #000;}.btn .badge{position: absolute;top: -10px;}
+		.approval-history-current-step {
+			display: block;
+			color: var(--site-yellow, #e59b25);
+			font-weight: 700;
+		}
 	</style>
 	<?php
 	$lastapproval = reset($approvals);
@@ -26,6 +31,30 @@ else if($this->request->params['named']['prepared_by'])$prepared_by = $this->req
 	foreach ($approvals as $historyApproval) {
 		$stepId = (string)($historyApproval['Approval']['approval_step_id'] ?? '');
 		$approvalGroups[$stepId][] = $historyApproval;
+	}
+
+	$historyModel = Inflector::classify($this->request->controller);
+	$historyRecord = $this->viewVars[Inflector::variable($historyModel)][$historyModel]
+		?? $this->request->data[$historyModel] ?? array();
+	$currentHistoryStepId = $historyRecord['approval_step_id'] ?? '';
+	if (!$currentHistoryStepId) {
+		foreach ($approvals as $historyApproval) {
+			$row = $historyApproval['Approval'];
+			if (!empty($row['approval_step_id']) && (int)($row['status'] ?? 0) === 0
+				&& (int)($row['approval_status'] ?? 0) === 0) {
+				$currentHistoryStepId = $row['approval_step_id'];
+				break;
+			}
+		}
+	}
+	$historyStep = $workflowSteps[$currentHistoryStepId]
+		?? $approvalGroups[$currentHistoryStepId][0]['ApprovalStep'] ?? array();
+	if (!$historyStep && $currentHistoryStepId && $currentHistoryStepId === ($currentStep['ApprovalStep']['id'] ?? null)) {
+		$historyStep = $currentStep['ApprovalStep'];
+	}
+	$historyStepTitle = trim((string)($historyStep['title'] ?? ''));
+	if ($historyStepTitle !== '' && !empty($historyStep['process_step'])) {
+		$historyStepTitle = __('Step %s: %s', $historyStep['process_step'], $historyStepTitle);
 	}
 	?>
 	<div class="row">
@@ -36,7 +65,11 @@ else if($this->request->params['named']['prepared_by'])$prepared_by = $this->req
 						if(isset($customTable) && $customTable['CustomTable']['name'])$approvalPanelTitle = $customTable['CustomTable']['name'];
 						else $approvalPanelTitle = Inflector::humanize($this->request->controller);
 					?>
-					<h3 class="box-title"><span class="text-black"> <?php echo $approvalPanelTitle;?></span><span class="text-gray-dark"> <?php echo h(__('Approval History')); ?></span>
+					<h3 class="box-title">
+						<?php if ($historyStepTitle !== ''): ?>
+							<span class="approval-history-current-step"><?php echo h($historyStepTitle); ?></span>
+						<?php endif; ?>
+						<span class="text-black"> <?php echo $approvalPanelTitle;?></span><span class="text-gray-dark"> <?php echo h(__('Approval History')); ?></span>
 					<?php if($this->action == 'edit'){ ?><small>Prepared By : <?php echo $this->request->data['PreparedBy']['name'];?></small><?php } ?></h3>
 					<i class="fa  fa-clock-o pull-right"></i>
 				</div>
@@ -188,6 +221,17 @@ $approval = array();?>
 	<!-- add 1st response -->
 <?php } ?>
 
-<?php 
-	if($lastapproval['Approval']['approval_step_id'] != $currentStep['ApprovalStep']['id'] || $showpanel == true)echo $this->element('approval_form',array('approval'=>$approval,'showpanel'=>$showpanel));	
+<?php
+$activeResponse = false;
+foreach ((array)($approvals ?? array()) as $historyApproval) {
+    $row = $historyApproval['Approval'];
+    if (($row['id'] ?? null) === ($current_approval ?? null) && !empty($row['id'])
+        && (int)($row['status'] ?? 0) !== 1 && (int)($row['approval_status'] ?? 0) === 0) {
+        $activeResponse = true;
+        break;
+    }
+}
+if (!$activeResponse && ($showpanel || ($lastapproval['Approval']['approval_step_id'] ?? null) !== ($currentStep['ApprovalStep']['id'] ?? null))) {
+    echo $this->element('approval_form', array('approval' => $approval, 'showpanel' => $showpanel));
+}
 ?>

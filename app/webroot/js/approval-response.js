@@ -1,46 +1,43 @@
 (function (window, $) {
     'use strict';
 
-    function byId(id) {
-        return $(window.document.getElementById(id));
-    }
+    function blockFormSubmissions(forms) {
+        function preventSubmit(event) {
+            if (!forms.is(event.target)) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }
 
-    function isRecordField(field, model) {
-        const name = field.name || '';
-        return name.startsWith('data[' + model + ']') || name.startsWith('data[Chd') ||
-            name.startsWith('data[Files]') || name.startsWith('data[belongsTos]');
-    }
-
-    function trackRecordChanges(form, model) {
-        if (form.data('approvalRecordTracked')) return;
-        form.data('approvalRecordTracked', true);
-        form.on('input.approvalRecord change.approvalRecord', ':input[name]', function (event, choice) {
-            if (isRecordField(this, model) && (event.originalEvent || choice && (choice.selected || choice.deselected))) {
-                form.data('approvalRecordDirty', true);
-            }
-        });
-    }
-
-    function hasRecordChanges(form, model) {
-        return form.data('approvalRecordDirty') || form.find('textarea:enabled').get().some(function (field) {
-            if (!isRecordField(field, model)) return false;
-            const editor = window.tinymce && window.tinymce.get(field.id);
-            if (editor && editor.isDirty()) return true;
-            const ckeditor = window.CKEDITOR && window.CKEDITOR.instances[field.id];
-            return ckeditor ? ckeditor.checkDirty() : field.value !== field.defaultValue;
-        });
+        window.document.addEventListener('submit', preventSubmit, true);
+        forms.on('submit.approvalResponse', preventSubmit);
+        return function () {
+            window.document.removeEventListener('submit', preventSubmit, true);
+            forms.off('submit.approvalResponse', preventSubmit);
+        };
     }
 
     window.bindApprovalResponses = function (config) {
+        const panel = $(window.document.getElementById(config.panelId));
+        if (!panel.length) return;
+
+        // The approval controls can be rendered inside one or more record forms.
+        // Explicitly give them no form owner so they are only sent by the reply request.
+        panel.find('input, select, textarea, button').attr('form', '');
+
+        function byId(id) {
+            return panel.find('[id="' + id + '"]');
+        }
+
         config.buttons.forEach(function (row) {
             const button = byId(row.id + row.buttonSuffix);
             const error = byId(row.id + '_response_error');
             const spinner = byId(row.id + '_fa');
-            const options = $(window.document.getElementsByName('data[ApprovalComment][' + row.id + '][approval_status]'));
+            const options = panel.find('[name="data[ApprovalComment][' + row.id + '][approval_status]"]');
             const approvers = byId(row.id + 'NextApproverId');
             const replyRecipient = byId(row.id + 'UserTo');
             const picker = byId(row.id + 'NextApproverWrap');
-            const recordForm = button.closest('form').filter(function () {
+            const recordForms = button.parents('form');
+            const recordForm = recordForms.filter(function () {
                 return this.id === config.recordModel + 'EditForm';
             });
             const recordSubmit = recordForm.find('[type="submit"][id^="submit_id_"]');
@@ -157,22 +154,18 @@
             options.on('change', checkStatus);
             if (options.length) {
                 if (recordSubmit.length) {
-                    trackRecordChanges(recordForm, config.recordModel);
                     recordSubmit.filter('input').val(config.messages.saveChanges);
                     recordSubmit.filter('button').text(config.messages.saveChanges);
                 }
                 checkStatus();
             }
 
-            button.on('click', function () {
+            button.off('click.approvalResponse').on('click.approvalResponse', function (event) {
+                event.preventDefault();
+                event.stopPropagation();
                 if (button.prop('disabled')) return;
                 const decision = options.filter(':checked').val();
                 if (options.length && decision === undefined) return;
-                if (options.length && recordSubmit.length && hasRecordChanges(recordForm, config.recordModel)) {
-                    error.text(config.messages.saveBeforeResponse);
-                    recordSubmit.first().trigger('focus');
-                    return;
-                }
                 if ((decision === '1' || decision === '3') && !statusReady) {
                     checkStatus();
                     return;
@@ -191,6 +184,12 @@
 
                 error.empty();
                 busy(true);
+                const allowRecordSubmissions = blockFormSubmissions(recordForms);
+                function finishResponse() {
+                    allowRecordSubmissions();
+                    busy(false);
+                }
+
                 const data = {
                     id: row.commentId,
                     response: response,
@@ -224,39 +223,44 @@
                             stepWithId(savedStepId).addClass('active').attr('aria-current', 'step');
                         }
                         button.remove();
-                        recordSubmit.show();
-                        byId(row.id + '_td_to_update').empty().append(reply);
-                        if (recordForm.length && savedStepId !== undefined && savedStepId !== config.stepId) {
-                            window.setTimeout(function () { window.location.reload(); }, 800);
-                        } else if (decision === '3' && savedStepId) {
-                            window.setTimeout(function () { window.location.replace(window.location.href); }, 800);
+                        const result = byId(row.id + '_td_to_update').empty().append(reply);
+                        if (savedStepId !== undefined && (decision === '1' || decision === '3')) {
+                            recordSubmit.prop('disabled', true);
+                            if (recordForm.length) {
+                                $('<p class="text-muted">').text(config.messages.recordEditsSeparate).appendTo(result);
+                            }
+                            $('<a class="btn btn-default btn-sm">').attr('href', config.dashboardUrl)
+                                .text(config.messages.dashboard).appendTo(result);
+                        } else {
+                            recordSubmit.show();
                         }
                     }).fail(function (xhr) {
-                        const returnError = decision === '3' && xhr.status === 409;
-                        if (returnError) {
+                        const stepConflict = (decision === '1' || decision === '3') && xhr.status === 409;
+                        if (stepConflict) {
                             statusReady = false;
                             clearPreview();
                         }
-                        const message = returnError || xhr.status === 412 ? responseMessage(xhr.responseText).text() : null;
+                        const message = xhr.status === 409 || xhr.status === 412
+                            ? responseMessage(xhr.responseText).text() : null;
                         showError(xhr, message || config.messages.submitError);
                     }).always(function () {
                         enabledOptions.prop('disabled', false);
-                        busy(false);
+                        finishResponse();
                     });
                 }
 
                 if (config.submitAuthConfigId) {
                     const authConfig = window.document.getElementById(config.submitAuthConfigId);
                     if (!authConfig || !window.PulseSubmitAuth) {
-                        busy(false);
+                        finishResponse();
                         error.text(config.messages.submitError);
                         return;
                     }
                     window.PulseSubmitAuth.request(JSON.parse(authConfig.textContent)).then(function (token) {
                         if (token) sendResponse(token);
-                        else busy(false);
+                        else finishResponse();
                     }, function () {
-                        busy(false);
+                        finishResponse();
                         error.text(config.messages.submitError);
                     });
                 } else {

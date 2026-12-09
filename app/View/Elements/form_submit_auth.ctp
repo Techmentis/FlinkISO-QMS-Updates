@@ -5,11 +5,13 @@ $formSubmitAuthConfig = array(
     'url' => Router::url(array('controller' => 'users', 'action' => 'authorize_form_submission')),
     'tableId' => $tableId,
     'purpose' => $purpose,
+    'childModels' => $childModels ?? array(),
     'messages' => array(
-        'title' => __('Confirm your password'),
+        'title' => $purpose === 'record' ? __('Sign to save this record') : __('Confirm your password'),
         'password' => __('Login password'),
         'cancel' => __('Cancel'),
-        'continue' => __('Continue'),
+        'continue' => $purpose === 'record' ? __('Fetch signature') : __('Continue'),
+        'signAndSave' => __('Sign and save'),
         'failed' => __('Could not verify your password. Check your session and try again.'),
     )
 );

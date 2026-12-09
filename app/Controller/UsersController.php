@@ -30,8 +30,9 @@ class UsersController extends AppController {
         }
         $purpose = $this->request->data['purpose'] ?? '';
         $table = $this->_submit_auth_table('id', $this->request->data['table_id'] ?? '');
-        if (!$this->request->is('ajax') || empty($table['submit_auth_required'])
-            || !in_array($purpose, array('record', 'response'), true)) {
+        if (!$this->request->is('ajax') || !in_array($purpose, array('record', 'response'), true)
+            || (empty($table['submit_auth_required']) && ($purpose !== 'record' || empty($table['id'])
+                || !$this->_submit_auth_children($table['id'])))) {
             return $this->_form_submission_auth_response(400, __('Reload the form and try again.'));
         }
         if (!is_string($password) || $password === '' || strlen($password) > 4096) {
@@ -58,6 +59,14 @@ class UsersController extends AppController {
         }
 
         $this->Session->delete($attemptKey);
+        $signature = null;
+        if ($purpose === 'record') {
+            $signature = $this->_fetch_signature($this->Session->read('User.employee_id'));
+            if (strpos($signature, '<img ') !== 0) {
+                return $this->_form_submission_auth_response(422,
+                    __('Add a signature to your employee profile before signing this record.'));
+            }
+        }
         $token = bin2hex(random_bytes(32));
         $grants = (array)$this->Session->read('FormSubmissionAuth.grants');
         $grants = array_filter($grants, function ($grant) use ($now) { return $grant['expires'] >= $now; });
@@ -65,12 +74,14 @@ class UsersController extends AppController {
         $grants[hash('sha256', $token)] = array('expires' => $now + 120, 'table_id' => $table['id'],
             'purpose' => $purpose, 'user_id' => $userId, 'company_id' => $companyId);
         $this->Session->write('FormSubmissionAuth.grants', $grants);
-        return $this->_form_submission_auth_response(200, '', $token);
+        return $this->_form_submission_auth_response(200, '', $token, $signature);
     }
 
-    private function _form_submission_auth_response($status, $message, $token = null) {
+    private function _form_submission_auth_response($status, $message, $token = null, $signature = null) {
         $this->response->statusCode($status);
-        $this->response->body(json_encode(array('message' => $message, 'token' => $token)));
+        $data = array('message' => $message, 'token' => $token);
+        if ($signature !== null) $data['signature'] = $signature;
+        $this->response->body(json_encode($data));
         return $this->response;
     }
 

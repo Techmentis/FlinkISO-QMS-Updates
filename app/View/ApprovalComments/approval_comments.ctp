@@ -3,12 +3,13 @@
 $approvalRecipientIds = array_filter(array($this->Session->read('User.id'), $this->Session->read('User.employee_id')));
 $approval_step_id = $currentStep['ApprovalStep']['id'] ?? $this->request->params['named']['approval_step_id'] ?? '';
 $responseButtons = array();
+$responsePanelId = 'approval-response-' . bin2hex(random_bytes(8));
 $nextApproverLabel = array(
     'text' => h(!empty($nextApprovalStep['ApprovalStep']['title']) ? $nextApprovalStep['ApprovalStep']['title'] : __('Select next approvers')),
     'data-next-approver-label' => '1',
 );
 ?>
-<div class="row">
+<div class="row" id="<?php echo h($responsePanelId); ?>">
     <?php $approvalStatuses = array(0=>__('Pending'),1=>__('Approved'),2=>__('Not Approved')); if(!empty($previousApprovalStep['ApprovalStep'])) $approvalStatuses[3] = __('Return to Previous Step'); ?>
     <?php if ($approvalComments) { ?>
         <div class="col-md-12">
@@ -301,11 +302,12 @@ if($approval['Approval']['approval_status'] == 0){ ?>
 </ul>
 <?php } ?>
 <?php } ?>
+</div>
 <?php if ($responseButtons) { ?>
     <?php
     $responseAuthConfigId = null;
     if (!empty($responseSubmitAuth['submit_auth_required'])) {
-        $responseAuthConfigId = 'approval-submit-auth-' . $approval['Approval']['id'];
+        $responseAuthConfigId = $responsePanelId . '-auth';
         echo $this->element('form_submit_auth', array('tableId' => $responseSubmitAuth['id'], 'purpose' => 'response',
             'configId' => $responseAuthConfigId));
     }
@@ -314,7 +316,9 @@ if($approval['Approval']['approval_status'] == 0){ ?>
     <script>
         window.bindApprovalResponses(<?php echo json_encode(array(
             'buttons' => $responseButtons,
+            'panelId' => $responsePanelId,
             'baseUrl' => Router::url('/', true).'approval_comments/',
+            'dashboardUrl' => Router::url(array('controller' => 'users', 'action' => 'dashboard')),
             'recordId' => $approval['Approval']['record'],
             'recordModel' => $approval['Approval']['model_name'],
             'stepId' => $approval_step_id,
@@ -326,7 +330,8 @@ if($approval['Approval']['approval_status'] == 0){ ?>
                 'previousStatusError' => __('Could not check the previous approval step. Click the response button to retry.'),
                 'submitError' => __('Could not send the approval response. Please try again.'),
                 'saveChanges' => __('Save changes'),
-                'saveBeforeResponse' => __('Save your record changes before responding to the approval.'),
+                'recordEditsSeparate' => __('Record and child-table edits require a separate save.'),
+                'dashboard' => __('Back to dashboard'),
                 'response' => __('Add Response'),
                 'approvers' => __('Select one or more next approvers.'),
                 'returnStep' => __('Return this record to the previous approval step?'),

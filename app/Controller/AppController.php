@@ -26,6 +26,7 @@ App::uses('Folder', 'Utility');
 App::uses('File', 'Utility');
 App::uses('Xml', 'Utility');
 App::uses('CakeText', 'Utility');
+App::uses('Validation', 'Utility');
 App::uses('Security', 'Utility');
 App::uses('ConnectionManager', 'Model');
 /** PDF generation is handled by ONLYOFFICE; pdftk is retained for final PDF security. **/
@@ -107,6 +108,30 @@ class AppController  extends Controller {
         return $this->submitAuthTables[$key] = $table['CustomTable'] ?? array();
     }
 
+    protected function _submit_auth_children($parentId) {
+        if (!$parentId || !$this->Session->read('User.company_id')) return array();
+        $this->loadModel('CustomTable');
+        if (!$this->CustomTable->hasField('submit_auth_required')) return array();
+        $rows = $this->CustomTable->find('all', array(
+            'recursive' => -1,
+            'fields' => array('CustomTable.id', 'CustomTable.table_name', 'CustomTable.fields'),
+            'conditions' => array('CustomTable.custom_table_id' => $parentId,
+                'CustomTable.company_id' => $this->Session->read('User.company_id'),
+                'CustomTable.soft_delete' => 0, 'CustomTable.submit_auth_required' => 1),
+        ));
+        $children = array();
+        foreach ($rows as $row) {
+            $child = $row['CustomTable'];
+            if (!preg_match('/^chd_[a-z0-9_]+$/D', $child['table_name'])) continue;
+            $fields = array('id');
+            foreach ((array)json_decode($child['fields'], true) as $field) {
+                if (!empty($field['field_name']) && empty($field['session_value'])) $fields[] = $field['field_name'];
+            }
+            $children[Inflector::classify($child['table_name'])] = array('id' => $child['id'], 'fields' => $fields);
+        }
+        return $children;
+    }
+
     protected function _has_submit_auth($table, $purpose) {
         if (empty($table['submit_auth_required'])) return true;
         $scope = $table['id'].':'.$purpose;
@@ -177,7 +202,14 @@ class AppController  extends Controller {
             // $this->_get_approver_list();
             $this->_find_parent();
             if (in_array($this->action, array('add', 'edit', 'view'), true) && isset($this->{$this->modelClass})) {
-                $this->set('recordSubmitAuth', $this->_submit_auth_table('table_name', $this->{$this->modelClass}->useTable));
+                $submitAuth = $this->_submit_auth_table('table_name', $this->{$this->modelClass}->useTable);
+                if (!empty($submitAuth['id']) && empty($submitAuth['submit_auth_required']) && $this->action !== 'view') {
+                    $children = array_intersect_key($this->_submit_auth_children($submitAuth['id']),
+                        (array)$this->{$this->modelClass}->hasMany);
+                    $submitAuth['child_models'] = array();
+                    foreach ($children as $model => $child) $submitAuth['child_models'][$model] = $child['fields'];
+                }
+                $this->set('recordSubmitAuth', $submitAuth);
             }
             if(in_array($this->action, array('add', 'edit'), true) && !empty($this->modelClass) && isset($this->{$this->modelClass})){
                 $tableName = $this->{$this->modelClass}->useTable;
@@ -376,50 +408,71 @@ class AppController  extends Controller {
                 $this->redirect(array('controller' => $parentCustomTable['CustomTable']['table_name'], 'action' => 'index','custom_table_id'=>$parentCustomTable['CustomTable']['id'],'qc_document_id'=>$parentCustomTable['CustomTable']['qc_document_id']));
             }
         }
-        if($this->action == 'edit'){
-            //check if request data as paret_id
-            // if yes, check if custom table has parent
-            // if no, check if custom table qc document has parent
-            if($this->request->data[Inflector::classify($this->request->controller)]['parent_id']){
-                $this->loadModel('CustomTable');
-                $customTable = $this->CustomTable->find('first',array('fields'=>array('CustomTable.id','CustomTable.custom_table_id','CustomTable.qc_document_id'),'conditions'=>array('CustomTable.id'=>$this->request->params['named']['custom_table_id']),'recursive'=>-1));
-                if($customTable['CustomTable']['custom_table_id']){
-                    $parentCustomTable = $this->CustomTable->find('first',array('fields'=>array('CustomTable.id','CustomTable.custom_table_id','CustomTable.qc_document_id','CustomTable.table_name'),'conditions'=>array('CustomTable.id'=>$customTable['CustomTable']['custom_table_id']),'recursive'=>-1));
-                }else{
-                    $qcDoc = $this->CustomTable->QcDocument->find('first',array('recursive'=>-1, 'fields'=>array('QcDocument.title', 'QcDocument.id','QcDocument.parent_document_id'), 'conditions'=>array( 'QcDocument.id'=>$customTable['CustomTable']['qc_document_id'])));
-                    if($qcDoc){
-                        $parentCustomTable = $this->CustomTable->find('first',array('fields'=>array('CustomTable.id','CustomTable.custom_table_id','CustomTable.qc_document_id','CustomTable.table_name'),'conditions'=>array('CustomTable.qc_document_id'=>$qcDoc['QcDocument']['parent_document_id']),'recursive'=>-1));
-                    }
-                }
-                if($parentCustomTable){
-                    $this->set('parent_table_name',$parentCustomTable['CustomTable']['table_name']);
-                }
-            }else{
-
-            }
+        if (!in_array($this->action, array('edit', 'view'), true) || !empty($this->viewVars['approvalParentPreview'])) {
+            return;
         }
 
-        if($this->action == 'view'){
-            //check if request data as paret_id
-            // if yes, check if custom table has parent
-            // if no, check if custom table qc document has parent
-            if(isset(Inflector::singularize(Inflector::variable($this->request->controller))[Inflector::classify($this->request->controller)]['parent_id']) && Inflector::singularize(Inflector::variable($this->request->controller))[Inflector::classify($this->request->controller)]['parent_id']){
-                $this->loadModel('CustomTable');
-                $customTable = $this->CustomTable->find('first',array('fields'=>array('CustomTable.id','CustomTable.custom_table_id','CustomTable.qc_document_id'),'conditions'=>array('CustomTable.id'=>$this->request->params['named']['custom_table_id']),'recursive'=>-1));
-                if($customTable['CustomTable']['custom_table_id']){
-                    $parentCustomTable = $this->CustomTable->find('first',array('fields'=>array('CustomTable.id','CustomTable.custom_table_id','CustomTable.qc_document_id','CustomTable.table_name'),'conditions'=>array('CustomTable.id'=>$customTable['CustomTable']['custom_table_id']),'recursive'=>-1));
-                }else{
-                    $qcDoc = $this->CustomTable->QcDocument->find('first',array('recursive'=>-1, 'fields'=>array('QcDocument.title', 'QcDocument.id','QcDocument.parent_document_id'), 'conditions'=>array( 'QcDocument.id'=>$customTable['CustomTable']['qc_document_id'])));
-                    if($qcDoc){
-                        $parentCustomTable = $this->CustomTable->find('first',array('fields'=>array('CustomTable.id','CustomTable.custom_table_id','CustomTable.qc_document_id','CustomTable.table_name'),'conditions'=>array('CustomTable.qc_document_id'=>$qcDoc['QcDocument']['parent_document_id']),'recursive'=>-1));
-                    }
-                }
-                if($parentCustomTable){
-                    $this->set('parent_table_name',$parentCustomTable['CustomTable']['table_name']);
-                }
-            }else{
+        $model = $this->modelClass;
+        $record = $this->action === 'edit' ? ($this->request->data[$model] ?? array())
+            : ($this->viewVars[Inflector::variable($model)][$model] ?? array());
+        $parentId = $record['parent_id'] ?? null;
+        $companyId = $this->Session->read('User.company_id');
+        $tableId = $record['custom_table_id'] ?? ($this->request->params['named']['custom_table_id'] ?? null);
+        if (!is_string($parentId) || !Validation::uuid($parentId) || !$tableId || !$companyId
+            || ($record['company_id'] ?? null) !== $companyId) {
+            return;
+        }
 
+        $this->loadModel('CustomTable');
+        $scope = array('CustomTable.company_id' => $companyId, 'CustomTable.soft_delete' => 0);
+        $table = $this->CustomTable->find('first', array('recursive' => -1,
+            'fields' => array('CustomTable.id', 'CustomTable.custom_table_id', 'CustomTable.qc_document_id'),
+            'conditions' => $scope + array('CustomTable.id' => $tableId, 'CustomTable.table_name' => $this->request->controller)));
+        $table = $table['CustomTable'] ?? array();
+        if (!$table) {
+            return;
+        }
+        if (!empty($table['custom_table_id']) && $table['custom_table_id'] !== '-1') {
+            $parentConditions = array('CustomTable.id' => $table['custom_table_id']);
+        } else {
+            $document = $this->CustomTable->QcDocument->find('first', array('recursive' => -1,
+                'fields' => array('QcDocument.id', 'QcDocument.parent_document_id'),
+                'conditions' => array('QcDocument.id' => $table['qc_document_id'],
+                    'QcDocument.company_id' => $companyId, 'QcDocument.soft_delete' => 0)));
+            $parentDocumentId = $document['QcDocument']['parent_document_id'] ?? '';
+            if (!Validation::uuid($parentDocumentId)) {
+                return;
             }
+            $parentConditions = array('CustomTable.qc_document_id' => $parentDocumentId,
+                'CustomTable.table_type !=' => 2,
+                'OR' => array('CustomTable.custom_table_id' => '', 'CustomTable.custom_table_id IS NULL'));
+        }
+
+        $parents = $this->CustomTable->find('all', array('recursive' => -1,
+            'fields' => array('CustomTable.id', 'CustomTable.table_name'),
+            'conditions' => $scope + $parentConditions));
+        foreach ($parents as $candidate) {
+            $parentTable = $candidate['CustomTable'];
+            $parentModel = Inflector::classify($parentTable['table_name']);
+            $parent = ClassRegistry::init($parentModel);
+            if (!$parent || $parent->useTable !== $parentTable['table_name']
+                || !$parent->find('count', array('recursive' => -1, 'conditions' => array(
+                    $parentModel . '.id' => $parentId, $parentModel . '.company_id' => $companyId,
+                    $parentModel . '.custom_table_id' => $parentTable['id'], $parentModel . '.soft_delete' => 0)))) {
+                continue;
+            }
+            $this->set('parent_table_name', $parentTable['table_name']);
+
+            $named = $this->request->params['named'] ?? array();
+            $childId = $this->request->params['pass'][0] ?? null;
+            if (!empty($named['approval_id']) && is_string($childId) && $childId === ($record['id'] ?? null)) {
+                $this->Session->write('ApprovalParentPreview.' . $parentModel . '.' . $parentId, array(
+                    'childModel' => $model, 'childId' => $childId, 'childTableId' => $tableId,
+                    'parentTableId' => $parentTable['id'], 'approval_id' => $named['approval_id'],
+                    'approval_comment_id' => $named['approval_comment_id'] ?? null,
+                ));
+            }
+            break;
         }
     }
 
@@ -3556,6 +3609,89 @@ class AppController  extends Controller {
         }
         $this->set('loadLinkedTables',$load);
     }
+    private function _can_view_dashboard_approval($record, $modelName = null, $named = null) {
+        $userId = $this->Session->read('User.id');
+        $companyId = $this->Session->read('User.company_id');
+        $access = $this->request->data['Access'] ?? array();
+        $named = $named ?? ($this->request->params['named'] ?? array());
+        $approvalId = $named['approval_id'] ?? null;
+        $commentId = $named['approval_comment_id'] ?? null;
+        if (!$this->request->is('post') || !$userId || !$companyId || empty($record['id'])
+            || ($record['company_id'] ?? null) !== $companyId
+            || !in_array($access['skip_access_check'] ?? null, array(1, '1'), true)
+            || ($access['allow_access_user'] ?? null) !== $userId
+            || !is_string($approvalId) || $approvalId === ''
+            || ($commentId !== null && (!is_string($commentId) || $commentId === ''))) {
+            return false;
+        }
+
+        $recipients = array_values(array_unique(array_filter(array($userId, $this->Session->read('User.employee_id')))));
+        $conditions = array(
+            'Approval.id' => $approvalId,
+            'Approval.company_id' => $companyId,
+            'Approval.model_name' => $modelName ?? $this->modelClass,
+            'Approval.record' => $record['id'],
+            'Approval.soft_delete' => 0,
+        );
+        if ($commentId === null) {
+            $conditions['Approval.user_id'] = $recipients;
+            $conditions['AND'] = array(
+                array('OR' => array('Approval.approval_status' => 0, 'Approval.approval_status IS NULL')),
+                array('OR' => array('Approval.status' => 0, 'Approval.status IS NULL')),
+            );
+        }
+        $this->loadModel('Approval');
+        if (!$this->Approval->find('count', array('recursive' => -1, 'conditions' => $conditions))) {
+            return false;
+        }
+        if ($commentId === null) {
+            return true;
+        }
+
+        $this->loadModel('ApprovalComment');
+        return $this->ApprovalComment->find('count', array('recursive' => -1, 'conditions' => array(
+            'ApprovalComment.id' => $commentId,
+            'ApprovalComment.approval_id' => $approvalId,
+            'ApprovalComment.company_id' => $companyId,
+            'ApprovalComment.user_id' => $recipients,
+            'ApprovalComment.soft_delete' => 0,
+            'ApprovalComment.response IS NULL',
+            'OR' => array('ApprovalComment.response_status' => 0, 'ApprovalComment.response_status IS NULL'),
+        ))) > 0;
+    }
+
+    private function _can_view_approval_parent($record) {
+        $access = $this->request->data['Access'] ?? array();
+        $userId = $this->Session->read('User.id');
+        $companyId = $this->Session->read('User.company_id');
+        if ($this->action !== 'view' || !$this->request->is('post') || !$this->request->is('ajax')
+            || !$userId || !$companyId || empty($record['id']) || (int)($record['soft_delete'] ?? 0) !== 0
+            || ($record['company_id'] ?? null) !== $companyId
+            || !in_array($access['skip_access_check'] ?? null, array(1, '1'), true)
+            || ($access['allow_access_user'] ?? null) !== $userId) {
+            return false;
+        }
+
+        $context = $this->Session->read('ApprovalParentPreview.' . $this->modelClass . '.' . $record['id']);
+        if (!$context || ($record['custom_table_id'] ?? null) !== $context['parentTableId']) {
+            return false;
+        }
+        $childModel = $context['childModel'];
+        if (!$this->_can_view_dashboard_approval(array('id' => $context['childId'], 'company_id' => $companyId),
+            $childModel, $context)) {
+            return false;
+        }
+
+        $child = ClassRegistry::init($childModel);
+        return $child && $child->find('count', array('recursive' => -1, 'conditions' => array(
+            $childModel . '.id' => $context['childId'],
+            $childModel . '.company_id' => $companyId,
+            $childModel . '.custom_table_id' => $context['childTableId'],
+            $childModel . '.parent_id' => $record['id'],
+            $childModel . '.soft_delete' => 0,
+        ))) > 0;
+    }
+
     public function _view(){
         if($this->Session->read('User.is_mr') == false && $this->Session->read('User.is_view_all') == false){
             if(
@@ -3575,10 +3711,17 @@ class AppController  extends Controller {
                 }
             }
         }else if($this->Session->read('User.is_mr') == false && $this->Session->read('User.is_view_all') == true){
-            if(
-            $this->viewVars[Inflector::variable($this->modelClass)][$this->modelClass]['branchid'] != $this->Session->read('User.branch_id') &&
-            !in_array($this->viewVars[Inflector::variable($this->modelClass)][$this->modelClass]['branchid'], json_decode($this->Session->read('User.assigned_branches'),true))
-            ){
+            $record = $this->viewVars[Inflector::variable($this->modelClass)][$this->modelClass];
+            $assignedBranches = (array)json_decode((string)$this->Session->read('User.assigned_branches'), true);
+            if ($record['branchid'] != $this->Session->read('User.branch_id')
+                && !in_array($record['branchid'], $assignedBranches)
+                && !$this->_can_view_dashboard_approval($record)) {
+                if ($this->_can_view_approval_parent($record)) {
+                    $this->set(array('approvalParentPreview' => true, 'linkedTables' => array(),
+                        'loadLinkedTables' => array(), 'approval' => array(), 'approvals' => array(),
+                        'approvalComments' => array()));
+                    return;
+                }
                 // allow user to edit profile
                 if(
                 ($this->request->controller == 'employees' && $this->request->params['pass'][0] == $this->Session->read('User.employee_id')) ||
@@ -4515,14 +4658,27 @@ class AppController  extends Controller {
             return false;
         }
 
-        return array('action' => 'edit', $record['id']) + array_intersect_key($named,
-            array_flip(array('approval_id', 'qc_document_id', 'custom_table_id', 'process_id', 'parent_record_id')));
+        return array('action' => 'view', $record['id']) + array_intersect_key($named,
+            array_flip(array('approval_id', 'approval_comment_id', 'qc_document_id', 'custom_table_id',
+                'process_id', 'parent_record_id')));
     }
 
     public function _add(){
         $modelName = $this->modelClass;
         $this->loadModel($modelName);
         $table = $this->_submit_auth_table('table_name', $this->$modelName->useTable);
+        if (!empty($table['id']) && empty($table['submit_auth_required'])) {
+            $children = array_intersect_key($this->_submit_auth_children($table['id']), (array)$this->$modelName->hasMany);
+            foreach ($children as $childModel => $child) {
+                foreach ((array)($this->request->data[$childModel] ?? array()) as $key => $row) {
+                    if (is_int($key) && is_array($row)
+                        && (!empty($row['id']) || $this->_child_row_has_user_data($row, $child['id']))) {
+                        $table['submit_auth_required'] = 1;
+                        break 2;
+                    }
+                }
+            }
+        }
         if (!$this->_has_submit_auth($table, 'record')) {
             return $this->_custom_form_error($modelName, __('Confirm your password before submitting this form.'));
         }
@@ -4744,7 +4900,10 @@ class AppController  extends Controller {
             }catch(Exception $e){
                 CakeLog::write('error', 'Email trigger dispatch failed after record save: '.$e->getMessage());
             }
-            if ($pendingApprovalEdit) return $this->redirect($pendingApprovalEdit);
+            if ($pendingApprovalEdit) {
+                if ($childSaveFailures) $pendingApprovalEdit['action'] = 'edit';
+                return $this->redirect($pendingApprovalEdit);
+            }
 
             // if parent record id is available, redirect to parent record view page
             $this->loadModel('QcDocument');
