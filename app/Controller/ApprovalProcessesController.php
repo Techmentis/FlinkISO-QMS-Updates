@@ -133,7 +133,11 @@ public function add() {
 	}
 
 	if ($this->request->is('post')) {
-		$this->_validateStepNumbers($this->request->data['ApprovalStep']['steps'] ?? array());
+		$stepError = $this->_stepNumberError($this->request->data['ApprovalStep']['steps'] ?? array());
+		if ($stepError !== null) {
+			$this->Session->setFlash($stepError, 'default', array('class' => 'alert alert-danger'));
+			return $this->redirect($this->referer(Router::url(array('action' => 'add')), true), 303);
+		}
 		$this->request->data['ApprovalProcess']['system_table_id'] = $this->_get_system_table_id();
 		$this->ApprovalProcess->create();
 		
@@ -206,7 +210,11 @@ public function edit($id = null) {
 	}
 
 	if ($this->request->is('post') || $this->request->is('put')) {
-		$this->_validateStepNumbers($this->request->data['ApprovalStep']['steps'] ?? array(), $id);
+		$stepError = $this->_stepNumberError($this->request->data['ApprovalStep']['steps'] ?? array(), $id);
+		if ($stepError !== null) {
+			$this->Session->setFlash($stepError, 'default', array('class' => 'alert alert-danger'));
+			return $this->redirect($this->referer(Router::url(array('action' => 'edit', $id)), true), 303);
+		}
 		// if(!isset($this->request->data['Approval']['ApprovalProcess']['publish'])){
 			$this->request->data[$this->modelClass]['publish'] = $this->request->data['Approval']['ApprovalProcess']['publish'];
 		// }
@@ -269,7 +277,7 @@ public function edit($id = null) {
 	$this->_commons();
 }
 
-protected function _validateStepNumbers(array $steps, $processId = null) {
+protected function _stepNumberError(array $steps, $processId = null) {
 	$existingNumbers = array();
 	if ($processId !== null) {
 		$this->loadModel('ApprovalStep');
@@ -292,14 +300,16 @@ protected function _validateStepNumbers(array $steps, $processId = null) {
 	}, $steps), array_values($existingNumbers)) as $value) {
 		$number = is_numeric($value) ? (float)$value : null;
 		if ($number === null || floor($number) !== $number || $number < -2147483648 || $number > 2147483647) {
-			throw new BadRequestException(__('Enter a whole number for each approval step.'));
+			return __('Enter a whole number for each approval step.');
 		}
 		$number = (int)$number;
 		if (isset($used[$number])) {
-			throw new BadRequestException(__('Step number %s is already used. Enter a unique number for each approval step.', $number));
+			return __('Step number %s is already used. Enter a unique number for each approval step.', $number);
 		}
 		$used[$number] = true;
 	}
+
+	return null;
 }
 
 public function addrows($i = 0){

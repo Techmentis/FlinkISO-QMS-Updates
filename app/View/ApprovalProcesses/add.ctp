@@ -8,7 +8,7 @@
 
 		<div class="nav panel panel-default">
 			<div class="approvalProcesses form col-md-12">
-				<?php echo $this->Form->create('ApprovalProcess',array('role'=>'form','class'=>'form')); ?>
+				<?php echo $this->Form->create('ApprovalProcess',array('role'=>'form','class'=>'form','id'=>'ApprovalProcessAddForm','data-approval-step-form'=>'true')); ?>
 				<div class="row">
 					<?php
 					echo "<div class='col-md-12'>".$this->Form->input('title',array('class'=>'form-control',)) . '</div>'; 
