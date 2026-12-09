@@ -26,7 +26,7 @@
                             <table class="table table-bordered table-condenced" id="apptble" style="min-width: 1800px;">
                                 <thead>
                                     <tr>
-                                        <th rowspan="2" width="80">#</th>
+                                        <th rowspan="2" width="120">#</th>
                                         <th rowspan="2" width="300px"><?php echo h(__('Title')); ?></th>
                                         <th rowspan="2"  width="400px"><?php echo h(__('Comment')); ?></th>
                                         <th rowspan="2"><?php echo h(__('Who can approve?')); ?></th>
@@ -157,30 +157,6 @@
                 $(element).after(error);
             }
         },
-    });
-
-    $().ready(function() {
-        jQuery.validator.addMethod("greaterThanZero", function(value, element) {
-            return this.optional(element) || (parseFloat(value) > 0);
-        }, <?php echo json_encode(__('Please select the value'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>);
-
-        $('#ApprovalProcessEditForm').validate({
-            rules: {
-
-            }
-        });
-
-        $("#submit-indicator").hide();
-        $("#submit_id").click(function(){
-            if($('#ApprovalProcessEditForm').valid()){
-                $("#submit_id").prop("disabled",true);
-                $("#submit-indicator").show();
-                $('#ApprovalProcessEditForm').submit();
-            }
-
-        });
-
-
     });
 
     function udpatecheck(i, selectedchoice, el) {

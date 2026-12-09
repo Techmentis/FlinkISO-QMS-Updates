@@ -165,28 +165,6 @@
 		    }
 		}		
 
-		$().ready(function() {
-			jQuery.validator.addMethod("greaterThanZero", function(value, element) {
-				return this.optional(element) || (parseFloat(value) > 0);
-			}, <?php echo json_encode(__('Please select the value'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>);
-
-			$('#ApprovalProcessAddForm').validate({        	
-				rules: {
-
-				}
-			}); 
-			
-			$("#submit-indicator").hide();
-			$("#submit_id").click(function(){
-				if($('#ApprovalProcessAddForm').valid()){
-					$("#submit_id").prop("disabled",true);
-					$("#submit-indicator").show();
-					$('#ApprovalProcessAddForm').submit();
-				}
-
-			});
-		});
-
 		function addrows(i){
 			var i = parseFloat($("#ApprovalProcessNumCnt").val());
 			$.ajax({
