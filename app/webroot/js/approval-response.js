@@ -1,20 +1,46 @@
 (function (window, $) {
     'use strict';
 
-    function blockFormSubmissions(forms) {
-        function preventSubmit(event) {
-            if (!forms.is(event.target)) return;
-            event.preventDefault();
-            event.stopImmediatePropagation();
-        }
+    if (window.bindApprovalResponses) return;
 
-        window.document.addEventListener('submit', preventSubmit, true);
-        forms.on('submit.approvalResponse', preventSubmit);
+    const pendingForms = new WeakMap();
+
+    window.blockApprovalFormSubmissions = function (forms) {
+        forms.each(function () {
+            const form = this;
+            const pending = pendingForms.get(form);
+            if (pending) {
+                pending.count++;
+                return;
+            }
+
+            const buttons = Array.from(form.elements).filter(function (control) {
+                return (control.type === 'submit' || control.type === 'image') && !control.disabled;
+            });
+            buttons.forEach(function (control) { control.disabled = true; });
+
+            function preventSubmit(event) {
+                if (event.target !== form) return;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            }
+
+            form.addEventListener('submit', preventSubmit, true);
+            $(form).on('submit.approvalResponse', preventSubmit);
+            pendingForms.set(form, {count: 1, buttons: buttons, preventSubmit: preventSubmit});
+        });
+
         return function () {
-            window.document.removeEventListener('submit', preventSubmit, true);
-            forms.off('submit.approvalResponse', preventSubmit);
+            forms.each(function () {
+                const pending = pendingForms.get(this);
+                if (--pending.count !== 0) return;
+                this.removeEventListener('submit', pending.preventSubmit, true);
+                $(this).off('submit.approvalResponse', pending.preventSubmit);
+                pending.buttons.forEach(function (control) { control.disabled = false; });
+                pendingForms.delete(this);
+            });
         };
-    }
+    };
 
     window.bindApprovalResponses = function (config) {
         const panel = $(window.document.getElementById(config.panelId));
@@ -22,7 +48,33 @@
 
         // The approval controls can be rendered inside one or more record forms.
         // Explicitly give them no form owner so they are only sent by the reply request.
-        panel.find('input, select, textarea, button').attr('form', '');
+        const detachedControls = '[data-approval-response-control]';
+        panel.find('input, select, textarea, button').attr({'form': '', 'data-approval-response-control': ''});
+
+        // Legacy jQuery Validate searches descendants even if they have no form owner.
+        // Preserve the record validator's existing exclusions while skipping reply controls.
+        panel.parents('form').each(function () {
+            const validator = $.data(this, 'validator');
+            if (!validator || validator.approvalResponseControlsIgnored) return;
+            const recordForm = this;
+            const previousIgnore = validator.settings.ignore;
+            validator.settings.ignore = function (index, element) {
+                if (element.form !== recordForm) return true;
+                return typeof previousIgnore === 'function'
+                    ? previousIgnore.call(this, index, element)
+                    : !!previousIgnore && $(element).is(previousIgnore);
+            };
+            validator.approvalResponseControlsIgnored = true;
+        });
+
+        // The legacy validator also listens for field events on the enclosing form.
+        panel.off('.approvalResponseValidation').on(
+            'focusin.approvalResponseValidation focusout.approvalResponseValidation ' +
+            'keyup.approvalResponseValidation click.approvalResponseValidation',
+            detachedControls, function (event) {
+                event.stopPropagation();
+            }
+        );
 
         function byId(id) {
             return panel.find('[id="' + id + '"]');
@@ -36,10 +88,8 @@
             const approvers = byId(row.id + 'NextApproverId');
             const replyRecipient = byId(row.id + 'UserTo');
             const picker = byId(row.id + 'NextApproverWrap');
-            const recordForms = button.parents('form');
-            const recordForm = recordForms.filter(function () {
-                return this.id === config.recordModel + 'EditForm';
-            });
+            const recordForm = $(window.document.getElementById(config.recordModel + 'EditForm'));
+            const recordForms = button.parents('form').add(recordForm);
             const recordSubmit = recordForm.find('[type="submit"][id^="submit_id_"]');
             const steps = $('[data-approval-steps-for]').filter(function () {
                 return $(this).attr('data-approval-steps-for') === config.recordId;
@@ -72,7 +122,7 @@
                 steps.removeAttr('data-step-preview-for').removeClass('list-group-item-warning')
                     .find(previewLabels).addClass('hide');
                 const label = returning ? '[data-previous-approval-step-label]' : '[data-next-approval-step-label]';
-                stepWithId(id).attr('data-step-preview-for', row.id).addClass('list-group-item-warning')
+                stepWithId(id).not('[data-approval-progress-step]').attr('data-step-preview-for', row.id).addClass('list-group-item-warning')
                     .find(label).removeClass('hide');
             }
 
@@ -184,7 +234,7 @@
 
                 error.empty();
                 busy(true);
-                const allowRecordSubmissions = blockFormSubmissions(recordForms);
+                const allowRecordSubmissions = window.blockApprovalFormSubmissions(recordForms);
                 function finishResponse() {
                     allowRecordSubmissions();
                     busy(false);
@@ -202,70 +252,50 @@
                 } else if (decision !== '1' && decision !== '3' && !replyRecipient.prop('disabled')) {
                     data.to = replyRecipient.val();
                 }
-                function sendResponse(token) {
-                    if (token) data.submit_auth_token = token;
-                    const enabledOptions = options.filter(':enabled').prop('disabled', true);
-                    $.ajax({
-                        url: config.baseUrl + 'add_response',
-                        type: 'POST',
-                        dataType: 'html',
-                        data: data
-                    }).done(function (data, status, xhr) {
-                        const reply = responseMessage(data);
-                        if (!reply.length) {
-                            showError(xhr, config.messages.submitError);
-                            return;
-                        }
-                        const savedStepId = reply.attr('data-saved-approval-step-id');
-                        clearPreview();
-                        if (savedStepId !== undefined) {
-                            steps.removeClass('active').removeAttr('aria-current');
-                            stepWithId(savedStepId).addClass('active').attr('aria-current', 'step');
-                        }
-                        button.remove();
-                        const result = byId(row.id + '_td_to_update').empty().append(reply);
-                        if (savedStepId !== undefined && (decision === '1' || decision === '3')) {
-                            recordSubmit.prop('disabled', true);
-                            if (recordForm.length) {
-                                $('<p class="text-muted">').text(config.messages.recordEditsSeparate).appendTo(result);
-                            }
-                            $('<a class="btn btn-default btn-sm">').attr('href', config.dashboardUrl)
-                                .text(config.messages.dashboard).appendTo(result);
-                        } else {
-                            recordSubmit.show();
-                        }
-                    }).fail(function (xhr) {
-                        const stepConflict = (decision === '1' || decision === '3') && xhr.status === 409;
-                        if (stepConflict) {
-                            statusReady = false;
-                            clearPreview();
-                        }
-                        const message = xhr.status === 409 || xhr.status === 412
-                            ? responseMessage(xhr.responseText).text() : null;
-                        showError(xhr, message || config.messages.submitError);
-                    }).always(function () {
-                        enabledOptions.prop('disabled', false);
-                        finishResponse();
-                    });
-                }
-
-                if (config.submitAuthConfigId) {
-                    const authConfig = window.document.getElementById(config.submitAuthConfigId);
-                    if (!authConfig || !window.PulseSubmitAuth) {
-                        finishResponse();
-                        error.text(config.messages.submitError);
+                const enabledOptions = options.filter(':enabled').prop('disabled', true);
+                $.ajax({
+                    url: config.baseUrl + 'add_response',
+                    type: 'POST',
+                    dataType: 'html',
+                    data: data
+                }).done(function (data, status, xhr) {
+                    const reply = responseMessage(data);
+                    if (!reply.length) {
+                        showError(xhr, config.messages.submitError);
                         return;
                     }
-                    window.PulseSubmitAuth.request(JSON.parse(authConfig.textContent)).then(function (token) {
-                        if (token) sendResponse(token);
-                        else finishResponse();
-                    }, function () {
-                        finishResponse();
-                        error.text(config.messages.submitError);
-                    });
-                } else {
-                    sendResponse();
-                }
+                    const savedStepId = reply.attr('data-saved-approval-step-id');
+                    clearPreview();
+                    if (savedStepId !== undefined) {
+                        const progress = steps.filter('[data-approval-progress-step]');
+                        const previous = progress.filter('[aria-current="step"]');
+                        const target = stepWithId(savedStepId);
+                        const current = target.filter('[data-approval-progress-step]');
+                        if (previous.length && previous[0] !== current[0]) {
+                            if (decision === '1') previous.addClass('is-complete');
+                            if (current.length) current.nextAll().addBack().removeClass('is-complete');
+                        }
+                        const sender = decision === '3' ? config.approvalSender : reply.attr('data-saved-approval-step-sender');
+                        if (sender) current.find('[data-approval-progress-sender]').text(sender);
+                        steps.removeClass('active').removeAttr('aria-current');
+                        target.addClass('active').attr('aria-current', 'step');
+                    }
+                    button.remove();
+                    byId(row.id + '_td_to_update').empty().append(reply);
+                    recordSubmit.show();
+                }).fail(function (xhr) {
+                    const stepConflict = (decision === '1' || decision === '3') && xhr.status === 409;
+                    if (stepConflict) {
+                        statusReady = false;
+                        clearPreview();
+                    }
+                    const message = xhr.status === 409
+                        ? responseMessage(xhr.responseText).text() : null;
+                    showError(xhr, message || config.messages.submitError);
+                }).always(function () {
+                    enabledOptions.prop('disabled', false);
+                    finishResponse();
+                });
             });
         });
     };

@@ -1,0 +1,50 @@
+.flinkiso-updater h1 { margin: 0 0 20px; font-size: 28px; }
+.flinkiso-updater h2 { margin: 0 0 12px; font-size: 19px; }
+.flinkiso-updater .updater-preview p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.flinkiso-updater .updater-stage-list {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(132px, 1fr));
+    overflow-x: auto;
+    list-style: none;
+    margin: 24px 0 16px;
+    padding: 4px 0;
+}
+.flinkiso-updater .updater-stage-list li { position: relative; text-align: center; }
+.flinkiso-updater .updater-stage-list li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    top: 20px;
+    left: calc(50% + 25px);
+    right: calc(-50% + 25px);
+    border-top: 3px solid #cbd5e1;
+    pointer-events: none;
+}
+.flinkiso-updater .updater-stage { background: none; border: 0; padding: 0 8px; color: #253448; }
+.flinkiso-updater .updater-stage:disabled { color: #536074; }
+.flinkiso-updater .updater-stage-number {
+    display: grid;
+    place-items: center;
+    margin: 0 auto 8px;
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    background: #e2e8f0;
+    font-weight: 700;
+}
+.flinkiso-updater .updater-stage[data-reached] .updater-stage-number { background: #e1edf9; color: #174974; }
+.flinkiso-updater .updater-stage[aria-pressed="true"] .updater-stage-number {
+    background: var(--site-blue, #245b98);
+    color: #fff;
+}
+.flinkiso-updater .updater-stage-panel { background: #f5f7fa; border: 1px solid #dbe1e8; padding: 16px; }
+.flinkiso-updater pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 22rem;
+    overflow: auto;
+}
+.flinkiso-updater .updater-stage-panel pre { margin: 0; padding: 0; background: transparent; border: 0; }
+.flinkiso-updater .updater-log-path { margin-top: 14px; overflow-wrap: anywhere; }
+.flinkiso-updater .updater-log-path[hidden] { display: none; }
+.flinkiso-updater #updater-status { margin-top: 14px; }
+.flinkiso-updater .updater-success { color: var(--site-green-text, #176846); font-weight: 700; }

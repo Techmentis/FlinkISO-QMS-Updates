@@ -30,7 +30,7 @@ class CustomTablesController extends AppController {
         $this->_check_login();
         // These actions concern shared record lists or user access, rather than
         // executable form definitions. Every builder endpoint requires the role.
-        $nonBuilderActions = array('index', 'child', 'custom_table_list', 'update_access', 'updateaccess', 'last_updated_record', 'reports');
+        $nonBuilderActions = array('index', 'child', 'custom_table_list', 'update_access', 'updateaccess', 'last_updated_record', 'reports', 'linked_child_record');
         if(!in_array($this->action, $nonBuilderActions, true)) $this->_require_super_user();
         parent::beforeFilter();
 
@@ -365,6 +365,79 @@ class CustomTablesController extends AppController {
         }
     }
     
+    public function linked_child_record($id = null) {
+        if (!$this->request->is('get')) throw new MethodNotAllowedException();
+        $this->response->disableCache();
+
+        $companyId = $this->Session->read('User.company_id');
+        $childTableId = $this->request->params['named']['child_table_id'] ?? null;
+        if (!$id || !$childTableId || !$companyId) throw new NotFoundException(__('Record unavailable.'));
+
+        $child = $this->CustomTable->find('first', array('recursive'=>-1, 'conditions'=>array(
+            'CustomTable.id'=>$childTableId, 'CustomTable.company_id'=>$companyId,
+            'CustomTable.soft_delete'=>0
+        )));
+        if (empty($child['CustomTable']['custom_table_id'])) throw new NotFoundException(__('Record unavailable.'));
+        $child = $child['CustomTable'];
+        // Older inline child tables can retain their parent's table type.
+        if ((int)$child['table_type'] !== 2 && strpos($child['table_name'], 'chd_') !== 0) {
+            throw new NotFoundException(__('Record unavailable.'));
+        }
+        $parent = $this->CustomTable->find('first', array('recursive'=>-1, 'conditions'=>array(
+            'CustomTable.id'=>$child['custom_table_id'], 'CustomTable.company_id'=>$companyId,
+            'CustomTable.soft_delete'=>0
+        )));
+        if (empty($parent['CustomTable'])) throw new NotFoundException(__('Record unavailable.'));
+        $parent = $parent['CustomTable'];
+
+        if (!$this->_is_super_user() && !$this->Session->read('User.is_mr')) {
+            $userId = $this->Session->read('User.id');
+            $parentViewers = json_decode((string)$parent['viewers'], true);
+            $childViewers = json_decode((string)$child['viewers'], true);
+            if (!in_array($userId, (array)$parentViewers, true)
+                || (!empty($childViewers) && !in_array($userId, (array)$childViewers, true))) {
+                throw new ForbiddenException(__('You do not have access to this record.'));
+            }
+        }
+
+        $childModel = ClassRegistry::init(Inflector::classify($child['table_name']));
+        $parentModel = ClassRegistry::init(Inflector::classify($parent['table_name']));
+        $row = $childModel->find('first', array('recursive'=>-1, 'conditions'=>array(
+            $childModel->alias.'.id'=>$id, $childModel->alias.'.company_id'=>$companyId,
+            $childModel->alias.'.soft_delete'=>0
+        )));
+        $record = $row[$childModel->alias] ?? array();
+        if (empty($record['parent_id']) || !$parentModel->find('count', array('recursive'=>-1, 'conditions'=>array(
+            $parentModel->alias.'.id'=>$record['parent_id'], $parentModel->alias.'.company_id'=>$companyId,
+            $parentModel->alias.'.soft_delete'=>0
+        )))) throw new NotFoundException(__('Record unavailable.'));
+
+        $details = array();
+        foreach ((array)json_decode($child['fields'], true) as $field) {
+            $name = $field['field_name'] ?? '';
+            $type = (int)($field['display_type'] ?? 0);
+            if (!array_key_exists($name, $record) || in_array($type, array(5, 6, 7, 8, 9, 10), true)) continue;
+            $label = $field['field_label'] ?? '';
+            if ($this->_isBase64Encoded($label)) $label = base64_decode($label);
+            $value = $record[$name];
+            if ($type === 3 && $value !== null && $value !== '') {
+                $alias = Inflector::classify(str_replace('_id', '', $name));
+                if (isset($childModel->belongsTo[$alias])) {
+                    $linkedModel = $childModel->{$alias};
+                    $conditions = array($linkedModel->alias.'.'.$linkedModel->primaryKey=>$value);
+                    if ($linkedModel->hasField('company_id')) $conditions[$linkedModel->alias.'.company_id'] = $companyId;
+                    $displayValue = $linkedModel->field($linkedModel->displayField, $conditions);
+                    if ($displayValue !== false) $value = $displayValue;
+                }
+            } elseif (in_array($type, array(2, 4), true)) {
+                $values = json_decode((string)$value, true);
+                if (is_array($values)) $value = implode(', ', array_filter($values, 'is_scalar'));
+            }
+            $details[] = array('label'=>$label ?: Inflector::humanize($name), 'value'=>$value);
+        }
+        $this->set(array('childTableName'=>$child['name'], 'details'=>$details));
+    }
+
     public function child($custom_table_id = null) {
         $conditions = $this->_check_request();
         $this->paginate = array('order' => array('CustomTable.name' => 'ASC'), 'conditions' => array($conditions, 'CustomTable.custom_table_id' => $this->request->params['named']['custom_table_id']));
@@ -3493,6 +3566,7 @@ class CustomTablesController extends AppController {
             if (!$skip) {
                 try {
                     $this->_validate_recreate_submission($id);
+                    $this->_normalize_submit_auth_required();
                     $newPasswordHash = $this->_prepare_recreate_password();
                 } catch (BadRequestException $e) {
                     if ($this->_ajax_generation_response(false, $e->getMessage(), 400)) return $this->response;

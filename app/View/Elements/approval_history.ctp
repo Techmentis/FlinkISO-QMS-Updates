@@ -17,11 +17,20 @@ else if($this->request->params['named']['prepared_by'])$prepared_by = $this->req
 </style>
 <?php if($approvals){ ?>	
 	<style type="text/css">
-		.font-weight-bold{font-weight: 600;color: #3566b1 !important;}.table-border-dark{border: 1px solid #000;}.btn .badge{position: absolute;top: -10px;}
+		.font-weight-bold{
+			color: #333 !important;
+		}
+		.table-border-dark{border: 1px solid #000;}
+		.btn .badge{position: absolute;top: -10px;}
+		
 		.approval-history-current-step {
 			display: block;
-			color: var(--site-yellow, #e59b25);
+			color: #333 !important;
 			font-weight: 700;
+			margin: 2px 0 8px 0;
+		}
+		.text-black, .text-gray-dark{
+			font-size: 80%;
 		}
 	</style>
 	<?php
@@ -70,8 +79,19 @@ else if($this->request->params['named']['prepared_by'])$prepared_by = $this->req
 							<span class="approval-history-current-step"><?php echo h($historyStepTitle); ?></span>
 						<?php endif; ?>
 						<span class="text-black"> <?php echo $approvalPanelTitle;?></span><span class="text-gray-dark"> <?php echo h(__('Approval History')); ?></span>
-					<?php if($this->action == 'edit'){ ?><small>Prepared By : <?php echo $this->request->data['PreparedBy']['name'];?></small><?php } ?></h3>
-					<i class="fa  fa-clock-o pull-right"></i>
+						</h3>
+					<div class="pull-right">
+					<?php if ($this->action === 'edit'): ?>
+						
+						<small><?php echo h(__('Prepared By')); ?><br />
+							<span class="approval-history-prepared-by"><?php echo $this->element('approval_person', array(
+								'personId' => $this->request->data['PreparedBy']['id'] ?? $historyRecord['prepared_by'] ?? '',
+								'fallbackName' => $this->request->data['PreparedBy']['name'] ?? '',
+							)); ?></span>
+						</small>					
+					<?php endif; ?>
+					<i class="fa  fa-clock-o pull-right hide"></i>
+					</div>
 				</div>
 				<div class="box-body" style="padding: 0;">
 					<table cellpadding="0" cellspacing="0" class="table table-responsive">
@@ -140,8 +160,14 @@ else if($this->request->params['named']['prepared_by'])$prepared_by = $this->req
 								<?php } ?>				
 								<tr class="<?php echo $class;?> <?php echo $appClass;?>" onclick="showcomments('<?php echo $approval['Approval']['id']?>','<?php echo $approval['Approval']['id']?>_i','<?php echo $approval_step_id; ?>');" style="cursor: pointer;">
 									<td><?php echo h($approval['Approval']['created']); ?>&nbsp;</td>
-									<td><?php echo h($approval['From']['name']); ?>&nbsp;</td>
-									<td><?php echo h($approval['Employee']['name']); ?><?php echo h($approval['User']['name']); ?></td>
+									<td><?php echo $this->element('approval_person', array(
+										'personId' => $approval['Approval']['from'] ?? '',
+										'fallbackName' => $approval['From']['name'] ?? '',
+									)); ?></td>
+									<td><?php echo $this->element('approval_person', array(
+										'personId' => $approval['Approval']['user_id'] ?? '',
+										'fallbackName' => $approval['User']['name'] ?? $approval['Employee']['name'] ?? '',
+									)); ?></td>
 									<td>
 										<?php echo h($approval['Approval']['comments']);?>
 										<?php if($approval['Approval']['approval_status'] == 3){ ?><span class="label label-warning"><?php echo h(__('Returned to Previous Step')); ?></span><?php } ?>
@@ -187,17 +213,15 @@ else if($this->request->params['named']['prepared_by'])$prepared_by = $this->req
 	</div>	
 
 <?php 
-$approval = array();?>	
+$approval = array();?>
+<?php echo $this->Html->script('approval-response.js?v=' . filemtime(WWW_ROOT . 'js/approval-response.js'), array('plugin' => false)); ?>
 	<script type="text/javascript">	
-		function approve(approval_id,comments,status){
-			var txt;
-			var r = confirm(<?php echo json_encode(__('Are you sure you want to approve this record?'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>);
-			if (r == true) {
-				$('#'+approval_id+'_div').load('<?php echo Router::url('/', true); ?>approvals/action/id:'+approval_id+'/comments:'+comments);		  	
-			} else {
-				return false;
-			}
-		}
+        function approve(approval_id, comments, status) {
+            if (!confirm(<?php echo json_encode(__('Are you sure you want to approve this record?'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>)) return false;
+            var panel = $(document.getElementById(approval_id + '_div'));
+            var resumeSubmit = window.blockApprovalFormSubmissions(panel.parents('form'));
+            panel.load('<?php echo Router::url('/', true); ?>approvals/action/id:' + approval_id + '/comments:' + comments, resumeSubmit);
+        }
 
 		function reject(approval_id,comments){
 			

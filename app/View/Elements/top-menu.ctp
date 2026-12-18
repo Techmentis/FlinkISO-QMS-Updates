@@ -5,8 +5,8 @@
 	<span class="sr-only">'.h(__('Open FlinkISO AI')).'</span></a></li>';
 	  }
   echo $this->element('language_menu');
-  if($this->Session->read('User.is_mr') == true){
-    echo '<li class="">'.$this->Html->link('<i class="fa fa-cloud-download"></i>'.$update,array('controller'=>'billing','action'=>'update','timestamp'=>date('ymdhis')),array('class'=>'tooltip1','escape'=>false,'data-toggle'=>'tooltip', 'data-trigger'=>'hover', 'data-placement'=>'bottom', 'title'=> __('Updates'))).'</li>';
+  if ($this->Session->read('User.is_mr') || $this->Session->read('User.is_super_user')) {
+    echo '<li class="">'.$this->Html->link('<i class="fa fa-cloud-download"></i>'.$update,array('controller'=>'flinkiso_updater','action'=>'index','timestamp'=>date('ymdhis')),array('class'=>'tooltip1','escape'=>false,'data-toggle'=>'tooltip', 'data-trigger'=>'hover', 'data-placement'=>'bottom', 'title'=> __('Updates'))).'</li>';
   }
   ?>
   <li class="dropdown user user-menu">

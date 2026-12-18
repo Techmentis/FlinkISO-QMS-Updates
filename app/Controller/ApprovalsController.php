@@ -226,10 +226,6 @@ class ApprovalsController extends AppController {
         $id = $this->request->params['named']['id'];
         $comments = $this->request->params['named']['comments'];
         $approval = $this->Approval->find('first', array('recursive' => - 1, 'conditions' => array('Approval.id' => $id)));
-        $table = $this->_submit_auth_table('table_name', $approval['Approval']['controller_name'] ?? null);
-        if (!empty($table['submit_auth_required'])) {
-            throw new ForbiddenException(__('Use the approval panel to confirm your password for this form.'));
-        }
         if (!empty($approval['Approval']['approval_step_id'])) {
             $this->loadModel('ApprovalStep');
             $step = $this->ApprovalStep->find('first', array('recursive'=>-1, 'conditions'=>array(

@@ -197,3 +197,24 @@ DEALLOCATE PREPARE flinkiso_language_seed;
 
 ALTER TABLE `approval_steps` ADD COLUMN `who_can_approve` VARCHAR(16) NOT NULL DEFAULT 'respondent';
 ALTER TABLE `custom_tables` ADD COLUMN `submit_auth_required` TINYINT(1) NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS `flinkiso_update` (
+  `id` char(36) NOT NULL,
+  `sr_no` int(11) NOT NULL AUTO_INCREMENT,
+  `user_id` char(36) NOT NULL,
+  `user_name` varchar(255) NOT NULL,
+  `started_at` datetime NOT NULL,
+  `finished_at` datetime DEFAULT NULL,
+  `result` varchar(32) NOT NULL,
+  `commit_sha` varchar(64) DEFAULT NULL,
+  `commit_message` text,
+  `log_path` text,
+  `error_log` longtext,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `sr_no` (`sr_no`),
+  KEY `started_at` (`started_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+ALTER TABLE `flinkiso_update` ADD COLUMN `commit_author` VARCHAR(255) DEFAULT NULL;
+ALTER TABLE `flinkiso_update` ADD COLUMN `commit_date` VARCHAR(35) DEFAULT NULL;
+ALTER TABLE `flinkiso_update` ADD COLUMN `sr_no` INT(11) NOT NULL AUTO_INCREMENT UNIQUE AFTER `id`;

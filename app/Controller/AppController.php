@@ -1165,6 +1165,54 @@ class AppController  extends Controller {
         return $approvar;
     }
 
+    protected function _approval_people(array $messages, array $extraIds = array()) {
+        $ids = array_values(array_unique(array_filter(array_merge(
+            array_column($messages, 'from'), array_column($messages, 'user_id'), $extraIds
+        ), 'is_string')));
+        $ids = array_values(array_filter($ids));
+        $companyId = $this->Session->read('User.company_id');
+        if (!$ids || !$companyId) return array();
+
+        $this->loadModel('User');
+        $this->loadModel('Employee');
+        $users = $this->User->find('all', array(
+            'recursive' => -1,
+            'fields' => array('User.id', 'User.name', 'User.employee_id'),
+            'conditions' => array('User.id' => $ids, 'User.company_id' => $companyId),
+        ));
+        $employeeIds = array_values(array_unique(array_filter(array_merge(
+            $ids, array_column(array_column($users, 'User'), 'employee_id')
+        ))));
+        $employees = $this->Employee->find('all', array(
+            'recursive' => -1,
+            'fields' => array('Employee.id', 'Employee.name', 'Designation.name'),
+            'conditions' => array('Employee.id' => $employeeIds, 'Employee.company_id' => $companyId),
+            'joins' => array(array(
+                'table' => $this->Employee->Designation->useTable,
+                'alias' => 'Designation',
+                'type' => 'LEFT',
+                'conditions' => array('Designation.id = Employee.designation_id'),
+            )),
+        ));
+
+        $people = array();
+        foreach ($employees as $employee) {
+            $person = $employee['Employee'];
+            $people[$person['id']] = array(
+                'name' => $person['name'],
+                'designation' => $employee['Designation']['name'] ?? '',
+            );
+        }
+        foreach ($users as $entry) {
+            $user = $entry['User'];
+            $people[$user['id']] = array(
+                'name' => $user['name'],
+                'designation' => $people[$user['employee_id']]['designation'] ?? '',
+            );
+        }
+        return $people;
+    }
+
     public function get_approvals() {
         if ($this->action == 'view' || $this->action == 'edit' || $this->action == 'recreate') {
             // $this->autoRender = false;
@@ -1186,6 +1234,11 @@ class AppController  extends Controller {
             $approvals = $this->Approval->find('all', array(
             'order'=>array('Approval.modified'=>'DESC', 'Approval.status'=>'DESC'),
             'conditions' => array('Approval.model_name' => $model, 'Approval.record' => $record)));
+            if ($approvals) {
+                $preparedBy = $this->request->data['PreparedBy']['id']
+                    ?? $this->request->data[$model]['prepared_by'] ?? '';
+                $this->set('approvalPeople', $this->_approval_people(array_column($approvals, 'Approval'), array($preparedBy)));
+            }
             return $approvals;
         }
     }
@@ -4638,7 +4691,7 @@ class AppController  extends Controller {
         return false;
     }
 
-    private function _pending_approval_edit_redirect($modelName, $record) {
+    private function _approval_record_save_redirect($modelName, $record) {
         $named = $this->request->params['named'] ?? array();
         if ($this->action !== 'edit' || empty($named['approval_id'])) return null;
         if (!is_string($named['approval_id']) || empty($record['id'])
@@ -4648,19 +4701,15 @@ class AppController  extends Controller {
         }
 
         $this->loadModel('Approval');
-        $row = $this->Approval->find('first', array('recursive' => -1,
-            'fields' => array('Approval.status', 'Approval.approval_status', 'Approval.approval_step_id'),
-            'conditions' => array('Approval.id' => $named['approval_id'], 'Approval.model_name' => $modelName,
-                'Approval.record' => $record['id'], 'Approval.approval_mode' => 1, 'Approval.soft_delete' => 0)));
-        $approval = $row['Approval'] ?? array();
-        if (!$approval || (int)$approval['status'] === 1 || (int)$approval['approval_status'] !== 0
-            || (!empty($record['approval_step_id']) && $approval['approval_step_id'] !== $record['approval_step_id'])) {
-            return false;
-        }
+        $approvalExists = $this->Approval->find('count', array('recursive' => -1, 'conditions' => array(
+            'Approval.id' => $named['approval_id'], 'Approval.model_name' => $modelName,
+            'Approval.record' => $record['id'], 'Approval.company_id' => $record['company_id'],
+            'Approval.approval_mode' => 1, 'Approval.soft_delete' => 0,
+        )));
+        if (!$approvalExists) return false;
 
         return array('action' => 'view', $record['id']) + array_intersect_key($named,
-            array_flip(array('approval_id', 'approval_comment_id', 'qc_document_id', 'custom_table_id',
-                'process_id', 'parent_record_id')));
+            array_flip(array('approval_id', 'approval_comment_id', 'qc_document_id', 'custom_table_id', 'process_id', 'parent_record_id')));
     }
 
     public function _add(){
@@ -4687,10 +4736,7 @@ class AppController  extends Controller {
             $existingRecord = $this->$modelName->find('first', array('recursive' => -1,
                 'conditions' => array($modelName.'.id' => $this->request->data[$modelName]['id'])));
         }
-        $pendingApprovalEdit = $this->_pending_approval_edit_redirect($modelName, $existingRecord[$modelName] ?? array());
-        if ($pendingApprovalEdit === false) {
-            return $this->_custom_form_error($modelName, __('This approval has changed. Reopen the record from the current approval before saving.'));
-        }
+        $approvalRecordRedirect = $this->_approval_record_save_redirect($modelName, $existingRecord[$modelName] ?? array());
         $dateRangeConfig = null;
         $requiredTabFields = (array)$this->_enforce_readonly_tabs($modelName, $existingRecord, $dateRangeConfig);
         $this->_enforce_new_child_role_fields($modelName);
@@ -4888,7 +4934,7 @@ class AppController  extends Controller {
                 }
             }
 
-            if (!$pendingApprovalEdit && $this->_show_approvals()) $this->_save_approvals($this->$modelName->id);
+            if ($approvalRecordRedirect === null && $this->_show_approvals()) $this->_save_approvals($this->$modelName->id);
             if(!empty($childSaveFailures)){
                 $this->Session->setFlash(__('The main record was saved, but one or more child rows could not be saved. Please correct the child form and try again.'), 'default', array('class' => 'alert alert-danger'));
             }else{
@@ -4900,9 +4946,9 @@ class AppController  extends Controller {
             }catch(Exception $e){
                 CakeLog::write('error', 'Email trigger dispatch failed after record save: '.$e->getMessage());
             }
-            if ($pendingApprovalEdit) {
-                if ($childSaveFailures) $pendingApprovalEdit['action'] = 'edit';
-                return $this->redirect($pendingApprovalEdit);
+            if ($approvalRecordRedirect) {
+                if ($childSaveFailures) $approvalRecordRedirect['action'] = 'edit';
+                return $this->redirect($approvalRecordRedirect);
             }
 
             // if parent record id is available, redirect to parent record view page

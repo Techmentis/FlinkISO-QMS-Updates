@@ -1,13 +1,21 @@
 <?php
 App::uses('CustomFieldDateDefault', 'Lib');
 
-if (!in_array($this->action, array('add', 'edit'), true)
-    || empty($customTable['CustomTable']['fields']) || empty($customTable['CustomTable']['table_name'])) return;
+$table = $customTable['CustomTable'] ?? array();
+if (empty($table['fields']) || empty($table['table_name'])) return;
 
-$fields = json_decode($customTable['CustomTable']['fields'], true);
+// Recreated child tables can retain the original document table type.
+$isChildRow = isset($i) && ((int)($table['table_type'] ?? 0) === 2
+    || strpos($table['table_name'], 'chd_') === 0);
+$actions = $isChildRow ? array('add', 'add_fields', 'edit') : array('add', 'edit');
+if (!in_array($this->action, $actions, true)) return;
+$isNewRow = $this->action === 'add' || $this->action === 'add_fields';
+
+$fields = json_decode($table['fields'], true);
 if (!is_array($fields)) return;
 
-$model = Inflector::classify($customTable['CustomTable']['table_name']);
+$model = Inflector::classify($table['table_name']);
+$fieldPrefix = $model . ($isChildRow ? (int)$i : '');
 $dateDefaults = array();
 foreach ($fields as $field) {
     $source = $field['default_date_from'] ?? '';
@@ -15,9 +23,9 @@ foreach ($fields as $field) {
         || empty($field['field_name']) || $source === '' || (string)$source === '-1') continue;
 
     if ($source === 'Today') {
-        if ($this->action === 'add') {
+        if ($isNewRow) {
             $dateDefaults[] = array(
-                'fieldId' => $model.Inflector::classify($field['field_name']),
+                'fieldId' => $fieldPrefix.Inflector::camelize($field['field_name']),
                 'value' => CustomFieldDateDefault::calculate(date('Y-m-d'), $field),
             );
         }
@@ -25,8 +33,9 @@ foreach ($fields as $field) {
     }
 
     $dateDefaults[] = array(
-        'fieldId' => $model.Inflector::classify($field['field_name']),
-        'sourceId' => $model.Inflector::classify($source),
+        'fieldId' => $fieldPrefix.Inflector::camelize($field['field_name']),
+        'sourceId' => $fieldPrefix.Inflector::camelize($source),
+        'initialise' => $isChildRow && $isNewRow,
         'offset' => array_intersect_key($field, array_flip(array('field_type', 'default_date_number', 'default_date_type'))),
     );
 }
@@ -48,13 +57,16 @@ $jsonFlags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
 
         var source = document.getElementById(rule.sourceId);
         if (!source || source.form !== target.form) return;
-        $(source).on('change', function () {
+        function updateDate(onlyIfEmpty) {
             if (!source.value || target.disabled || target.readOnly) return;
             var sourceValue = source.value;
             $.post(endpoint, {fromDate: sourceValue, linkedTos: rule.offset}, function (value) {
-                if (source.value === sourceValue && !target.disabled && !target.readOnly) target.value = value;
+                if (source.value === sourceValue && !target.disabled && !target.readOnly
+                    && (!onlyIfEmpty || !target.value)) target.value = value;
             }, 'text');
-        });
+        }
+        $(source).on('change', function () { updateDate(false); });
+        if (rule.initialise && !target.value) updateDate(true);
     });
 }(jQuery));
 </script>

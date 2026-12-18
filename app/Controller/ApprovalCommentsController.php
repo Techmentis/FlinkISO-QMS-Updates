@@ -18,6 +18,7 @@ class ApprovalCommentsController extends AppController {
     public function approval_comments($approval_id = null,$custom_table_id = null,$approval_step_id = null,$prepared_by = null) {
     
         $this->layout = 'ajax';
+        $this->response->disableCache();
 
         $approvalComments = $this->ApprovalComment->find('all', array('order' => array('ApprovalComment.sr_no' => 'ASC'), 'conditions' => array('ApprovalComment.approval_id' => $this->request->params['named']['approval_id'])));
         $this->set('approvalComments', $approvalComments);
@@ -37,7 +38,8 @@ class ApprovalCommentsController extends AppController {
             $approval = $this->ApprovalComment->Approval->find('first', array('conditions' => array('Approval.id' => $this->request->params['named']['approval_id'])));
             $this->set('approval', $approval);
         }
-        $this->set('responseSubmitAuth', $this->_submit_auth_table('table_name', $approval['Approval']['controller_name'] ?? null));
+        $people = array_merge(array($approval['Approval']), array_column($approvalComments, 'ApprovalComment'));
+        $this->set('approvalPeople', $this->_approval_people($people));
         $creatorApproval = $this->_creator_approval($approval);
         $anyCreatorCanApprove = $this->_any_creator_can_approve($approval);
         $this->set(array(
@@ -156,6 +158,10 @@ class ApprovalCommentsController extends AppController {
             || $approval['Approval']['company_id'] !== $companyId) {
             return false;
         }
+        // A comment can be addressed to someone other than the assigned approver.
+        $assignedTo = $approval['Approval']['user_id'] ?? null;
+        $actorIds = array_filter(array($userId, $this->Session->read('User.employee_id')));
+        if (!in_array($assignedTo, $actorIds, true)) return false;
         if ($this->Session->read('User.is_approver')) {
             return true;
         }
@@ -385,13 +391,6 @@ class ApprovalCommentsController extends AppController {
             }
         }
 
-        $approvalTable = $this->_submit_auth_table('table_name', $activeApproval['Approval']['controller_name'] ?? null);
-        if (!$this->_has_submit_auth($approvalTable, 'response')) {
-            $this->response->statusCode(412);
-            $this->set('responseresult', __('Confirm your password before sending this approval response.'));
-            return;
-        }
-
         if($to == -1 || $id == -1 || $approval_id == -1 || $approval_step_id == ''){
             $this->set('responseresult','Approval process step is missing.');            
         }
@@ -559,7 +558,8 @@ class ApprovalCommentsController extends AppController {
         $this->_sent_approval_email($row['from'], 1, $response, $model);
         $this->set('savedApprovalStepId', $workflowChanges['approval_step_id'] ?? '');
         if ($nextStep) {
-            $this->set('responseresult', $nextApprovalCount > 0 ? __('Approved and sent directly to the next approval step.')
+            if ($nextApprovalCount > 0) $this->set('savedApprovalStepSender', $this->Session->read('User.name'));
+            $this->set('responseresult', $nextApprovalCount > 0 ? __('Approval response saved.')
                 : __('Approved, but the next step has no available approvers.'));
         } else {
             $this->set('responseresult', __('Comment added.'));

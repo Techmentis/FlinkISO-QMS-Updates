@@ -6,15 +6,12 @@
     function request(config) {
         return new Promise(function (resolve) {
             var messages = config.messages;
-            var signingRecord = config.purpose === 'record';
-            var signingToken = null;
             var dialog = $('<dialog class="panel panel-default submit-auth-dialog">')
                 .attr('aria-label', messages.title).appendTo('body')[0];
             var form = $('<div class="panel-body">').appendTo(dialog);
             $('<h4>').text(messages.title).appendTo(form);
             var label = $('<label>').text(messages.password).appendTo(form);
             var password = $('<input type="password" required autocomplete="current-password" class="form-control">').appendTo(label);
-            var signaturePreview = signingRecord ? $('<div>').hide().appendTo(form) : null;
             var error = $('<p class="text-danger" role="alert">').appendTo(form);
             var cancel = $('<button type="button" class="btn btn-default">').text(messages.cancel).appendTo(form);
             var submit = $('<button type="button" class="btn btn-primary">').text(messages.continue).appendTo(form);
@@ -44,10 +41,6 @@
                 event.preventDefault();
                 event.stopPropagation();
                 if (busy) return;
-                if (signingToken) {
-                    close(signingToken);
-                    return;
-                }
                 if (!password.val()) return;
                 busy = true;
                 submit.add(cancel).prop('disabled', true);
@@ -60,25 +53,17 @@
                 });
                 delete payload.password;
                 verification.done(function (result) {
-                    if (!result || typeof result.token !== 'string' || !/^[a-f0-9]{64}$/.test(result.token)
-                        || (signingRecord && typeof result.signature !== 'string')) {
+                    if (!result || typeof result.token !== 'string' || !/^[a-f0-9]{64}$/.test(result.token)) {
                         error.text(messages.failed);
                         return;
                     }
-                    if (!signingRecord) {
-                        close(result.token);
-                        return;
-                    }
-                    signingToken = result.token;
-                    label.hide();
-                    signaturePreview.html(result.signature).show();
-                    submit.text(messages.signAndSave);
+                    close(result.token);
                 }).fail(function (xhr) {
                     error.text(xhr.responseJSON && xhr.responseJSON.message || messages.failed);
                 }).always(function () {
                     busy = false;
                     submit.add(cancel).prop('disabled', false);
-                    if (dialog.isConnected) (signingToken ? submit : password).trigger('focus');
+                    if (dialog.isConnected) password.trigger('focus');
                 });
             }
 
@@ -164,7 +149,7 @@
 
             var $form = $(form);
             if ((typeof $form.valid === 'function' && !$form.valid())
-                || (typeof form.reportValidity === 'function' && !form.reportValidity())) {
+                || (!form.noValidate && typeof form.reportValidity === 'function' && !form.reportValidity())) {
                 restoreGeneratedSubmit();
                 return;
             }
